@@ -2,7 +2,6 @@
 #include <fstream>
 #include <vector>
 #include <string>
-#include <cassert>
 #include <cstdio>
 
 #include "inverted_index.hpp"
@@ -11,6 +10,15 @@
 #include "json_util.hpp"
 
 using namespace std;
+
+#define CHECK(condition)                                      \
+    do {                                                      \
+        if (!(condition)) {                                   \
+            cerr << "Test failed: " << #condition             \
+                 << " at line " << __LINE__ << endl;           \
+            return 1;                                         \
+        }                                                     \
+    } while (false)
 
 int main(int argc, char* argv[]) {
 
@@ -25,13 +33,13 @@ int main(int argc, char* argv[]) {
     InvertedIndex index;
 
     // Load all three indexes.
-    assert(forward.load(argv[1]));
-    assert(lexicon.load(argv[2]));
-    assert(index.load(argv[4]));
+    CHECK(forward.load(argv[1]));
+    CHECK(lexicon.load(argv[2]));
+    CHECK(index.load(argv[4]));
 
     // Both indexes should have the same documents.
-    assert(index.documentCount() == forward.size());
-    assert(index.size() == lexicon.size());
+    CHECK(index.documentCount() == forward.size());
+    CHECK(index.size() == lexicon.size());
 
     size_t totalPostings = 0;
     uint64_t totalPositions = 0;
@@ -43,7 +51,7 @@ int main(int argc, char* argv[]) {
 
         for (const auto& posting : list.postings) {
 
-            assert(
+            CHECK(
                 forward.termFrequency(
                     posting.docID, wordID
                 ) == posting.tf
@@ -54,7 +62,7 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    assert(totalPostings == forward.entryCount());
+    CHECK(totalPostings == forward.entryCount());
 
     cout << "Term frequency test passed.\n";
 
@@ -67,7 +75,7 @@ int main(int argc, char* argv[]) {
 
     ifstream input(argv[3]);
 
-    assert(input);
+    CHECK(input);
 
     string line;
     uint32_t docID = 0;
@@ -83,7 +91,7 @@ int main(int argc, char* argv[]) {
             continue;
         }
 
-        assert(docID < forward.size());
+        CHECK(docID < forward.size());
 
         const string fields[] = {
 
@@ -106,20 +114,20 @@ int main(int argc, char* argv[]) {
 
                 int id = lexicon.getId(word);
 
-                assert(id >= 0);
+                CHECK(id >= 0);
 
                 const auto& list = index.get(id);
 
                 const auto& posting =
                     list.postings.at(cursors[id]);
 
-                assert(posting.docID == docID);
+                CHECK(posting.docID == docID);
 
-                assert(counts[id] < posting.tf);
+                CHECK(counts[id] < posting.tf);
 
                 // The stored position should match
                 // the actual position in the document.
-                assert(
+                CHECK(
                     list.positions.at(
                         posting.positionOffset + counts[id]
                     ) == pos
@@ -140,7 +148,7 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        assert(pos == forward.docLength(docID));
+        CHECK(pos == forward.docLength(docID));
 
         // Check the frequencies before moving
         // to the next document.
@@ -151,11 +159,11 @@ int main(int argc, char* argv[]) {
             const auto& posting =
                 index.get(id).postings.at(cursors[id]);
 
-            assert(counts[id] == posting.tf);
+            CHECK(counts[id] == posting.tf);
 
-            assert(titles[id] == posting.titleTF);
+            CHECK(titles[id] == posting.titleTF);
 
-            assert(abstracts[id] == posting.abstractTF);
+            CHECK(abstracts[id] == posting.abstractTF);
 
             cursors[id]++;
 
@@ -167,14 +175,14 @@ int main(int argc, char* argv[]) {
         docID++;
     }
 
-    assert(docID == forward.size());
+    CHECK(docID == forward.size());
 
-    assert(checkedTokens == totalPositions);
+    CHECK(checkedTokens == totalPositions);
 
     // Make sure every posting has been checked.
     for (size_t id = 0; id < index.size(); id++) {
 
-        assert(
+        CHECK(
             cursors[id] ==
             index.get(id).postings.size()
         );
@@ -191,14 +199,14 @@ int main(int argc, char* argv[]) {
 
         out.write("INVIDX02", 8);
 
-        assert(out);
+        CHECK(out);
     }
 
     // Loading a damaged index should fail.
-    assert(!index.load(corruptFile));
+    CHECK(!index.load(corruptFile));
 
     // The original index should still be available.
-    assert(index.documentCount() == forward.size());
+    CHECK(index.documentCount() == forward.size());
 
     remove(corruptFile.c_str());
 

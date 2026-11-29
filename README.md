@@ -1,3 +1,4 @@
+
 # Veridex
 
 A search engine built with C++ and Python, indexing the U.S. Federal Register.
@@ -6,7 +7,7 @@ A search engine built with C++ and Python, indexing the U.S. Federal Register.
 
 | Component | Source | What it does | Output |
 |---|---|---|---|
-| Downloader | `tools/download_fr.py` | Fetches Federal Register documents | `data/docs.jsonl` |
+| Downloader | `scripts/download_fr.py` | Fetches Federal Register documents | `data/docs.jsonl` |
 | Lexicon builder | `engine/lexicon.cpp` | Maps each word to a wordID | `lexicon.txt` |
 | Forward index builder | `engine/forward_index.cpp` | Maps each docID to a document record | `forward_index.bin` |
 | Inverted index builder | `engine/inverted_index.cpp` | Maps each wordID to documents containing that word, with frequencies and positions | `inverted_index.bin` |
@@ -30,7 +31,7 @@ Output: `lexicon.txt`, one `wordID<TAB>word` per line. Tokenizer rules are in [D
 
 ```bash
 g++ -std=c++11 -O2 engine/main_forward.cpp engine/forward_index.cpp engine/lexicon.cpp -o engine/forward_index.exe
-./engine/forward_index.exe sample/sample_500.jsonl forward_index.bin
+./engine/forward_index.exe sample/sample_500.jsonl lexicon.txt forward_index.bin
 ```
 
 Output: `forward_index.bin`, one record per document in docID order.
@@ -172,4 +173,5 @@ The inverted index has been compiled and tested using GCC and Microsoft Visual C
 ## Data
 
 Source: [FederalRegister.gov API](https://www.federalregister.gov/developers/documentation/api/v1) (Office of the Federal Register, NARA), public domain.
+
 Downloader: `scripts/download_fr.py`

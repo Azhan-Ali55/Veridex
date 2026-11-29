@@ -65,7 +65,7 @@ Maps each document to the words it contains and how often (docID -> `(wordID, tf
 
 ```
 g++ -std=c++11 -O2 engine/main_forward.cpp engine/forward_index.cpp engine/lexicon.cpp -o engine/forward_index.exe
-engine/forward_index.exe sample/sample_500.jsonl output/lexicon.txt output/forward_index.bin
+./engine/forward_index.exe sample/sample_500.jsonl lexicon.txt forward_index.bin
 ```
 
 See `DESIGN.md` for the exact file layout.
@@ -127,7 +127,7 @@ Body frequency is calculated using `bodyTF()` as `tf - titleTF - abstractTF`. Do
 
 ```
 g++ -std=c++11 -O2 engine/main_inverted.cpp engine/inverted_index.cpp engine/forward_index.cpp engine/lexicon.cpp -o engine/inverted_index.exe
-engine/inverted_index.exe output/forward_index.bin output/lexicon.txt sample/sample_500.jsonl output/inverted_index.bin
+./engine/inverted_index.exe forward_index.bin lexicon.txt sample/sample_500.jsonl inverted_index.bin
 ```
 
 **Build using Visual Studio (MSVC):**

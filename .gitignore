@@ -3,3 +3,6 @@ __pycache__/
 *.exe
 *.bin
 lexicon.txt
+.vs/
+*.obj
+test_lexicon.txt

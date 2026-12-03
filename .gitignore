@@ -10,3 +10,4 @@ test_lexicon.txt
 *.test-bad
 barrels/
 t_*.jsonl
+!sample/sample_barrels/*.bin

@@ -6,3 +6,7 @@ lexicon.txt
 .vs/
 *.obj
 test_lexicon.txt
+*.tmp
+*.test-bad
+barrels/
+t_*.jsonl

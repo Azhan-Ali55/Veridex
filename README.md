@@ -214,6 +214,82 @@ g++ -std=c++11 -O2 -Iengine tests/make_sample_barrels.cpp engine/barrel_storage.
 - The format has no checksum. The loader guarantees that counts and offsets are in range and that postings are consistent, but it cannot detect a changed value that is still valid.
 - Not yet tested with barrels built from the full dataset.
 
+## Barrel builder
+
+Splits the inverted index into barrels so a query can load only the barrels it needs. It reads `inverted_index.bin` and writes a set of barrel files plus `manifest.bin`, using the storage layer described above.
+
+**Files:** `engine/barrel_builder.hpp/.cpp` (partitioning and build), `engine/main_barrels.cpp` (build command), `tests/test_barrel_equivalence.cpp` (end-to-end check).
+
+**Partitioning:** words are processed in wordID order, and each barrel covers a contiguous range of wordIDs. A new barrel starts when adding the next word would push the current one past the target size (default 32 MB). Partitioning is by size, not by word count, because common words get low wordIDs and have the longest posting lists, so a fixed number of words per barrel would put most of the data in barrel 0. Two rules follow:
+- A word's postings are never split across barrels. A single very large word gets a barrel of its own, which may exceed the target.
+- Each barrel is written as soon as it is full, so the whole index is never copied in memory.
+
+**Position rebasing:** in `inverted_index.bin` each posting's `positionOffset` points into that word's own positions list. In a barrel it must point into the barrel's positions array, so the builder adds the number of positions already in the barrel when it copies a word. Raw posting bytes therefore differ from the original index, and the equivalence test compares resolved content instead.
+
+**Output:** `barrel_NNNN.bin` files and `manifest.bin`, written to the folder given as the second argument (for example `barrels` or `barrels_sample`). The builder creates that folder if its parent folder exists (one level only), so create nested folders first. After writing each barrel it checks the file size against the expected layout and stops with an error if the builder and storage layer disagree. This check prints nothing when it passes.
+
+**Build** (from the repo root; `inverted_index.bin` must be built first):
+
+```
+g++ -std=c++11 -O2 -Iengine engine/main_barrels.cpp engine/barrel_builder.cpp engine/barrel_storage.cpp engine/inverted_index.cpp engine/forward_index.cpp engine/lexicon.cpp -o engine/build_barrels.exe -lpsapi
+./engine/build_barrels.exe inverted_index.bin barrels 32
+```
+
+Arguments: `<inverted_index.bin> <barrel_output_dir> [target_barrel_MB=32]`. Use a fresh output folder for each target size. `-lpsapi` is needed on Windows for the peak memory measurement; drop it on Linux and macOS.
+
+**Build using Visual Studio (MSVC):**
+
+```powershell
+cl /EHsc /O2 /std:c++14 /Iengine engine\main_barrels.cpp engine\barrel_builder.cpp engine\barrel_storage.cpp engine\inverted_index.cpp engine\forward_index.cpp engine\lexicon.cpp /Fe:engine\build_barrels.exe
+.\engine\build_barrels.exe inverted_index.bin barrels 32
+```
+
+**Output of the build command:** word, barrel and oversized-barrel counts, total postings and positions, total disk size, min and max barrel size, per-barrel sizes, build time, and peak memory (after loading the index and after the build).
+
+**Testing:**
+
+The equivalence test loads every barrel through `loadBarrel` and compares it with the original inverted index. For every word it checks docID, tf, title frequency, abstract frequency and the resolved positions. It also checks that word ranges are contiguous, that no posting is lost or duplicated, and that total postings and positions match.
+
+```bash
+g++ -std=c++11 -O2 -Iengine tests/test_barrel_equivalence.cpp engine/barrel_storage.cpp engine/inverted_index.cpp engine/forward_index.cpp engine/lexicon.cpp -o engine/test_barrel_equivalence.exe
+./engine/test_barrel_equivalence.exe inverted_index.bin barrels
+```
+
+Using Visual Studio (MSVC):
+
+```powershell
+cl /EHsc /O2 /std:c++14 /Iengine tests\test_barrel_equivalence.cpp engine\barrel_storage.cpp engine\inverted_index.cpp engine\forward_index.cpp engine\lexicon.cpp /Fe:engine\test_barrel_equivalence.exe
+.\engine\test_barrel_equivalence.exe inverted_index.bin barrels
+```
+
+**Test results (500-document sample, 32 MB target):**
+
+```
+Barrel equivalence test passed.
+Barrels: 1
+Words verified: 30648
+Postings verified: 230561
+Positions verified: 1529717
+```
+
+**Sample dataset (500 documents, 32 MB target):**
+
+| Metric | Result |
+|---|---:|
+| Words | 30,648 |
+| Barrels | 1 |
+| Oversized barrels | 0 |
+| Total postings | 230,561 |
+| Word positions | 1,529,717 |
+| Total disk size | 10.35 MB |
+| Build time | 0.10 s |
+| Peak memory (index loaded) | 17.06 MB |
+| Peak memory (after build) | 30.57 MB |
+
+**Limitations:**
+- The builder loads the whole inverted index before splitting it, so peak memory is roughly the full index plus one barrel. It runs offline, and queries never load the full index.
+- The 500-document sample fits in a single 32 MB barrel. Multi-barrel splitting and the full dataset are yet to be benchmarked.
+
 ## Data
 
 Source: [FederalRegister.gov API](https://www.federalregister.gov/developers/documentation/api/v1) (Office of the Federal Register, NARA), public domain.

@@ -170,6 +170,50 @@ Verified positions: 1529717
 
 The inverted index has been compiled and tested using GCC and Microsoft Visual C++ against the included 500-document sample. Full-dataset performance and memory usage are yet to be benchmarked.
 
+## Barrel storage
+
+Reads and writes barrel files and the barrel manifest. A barrel holds the posting lists for a contiguous range of wordIDs, so a query can load only the barrels it needs. The exact file layout is in [DESIGN.md](DESIGN.md).
+
+**Files:** `engine/barrel_types.hpp` (shared structures), `engine/barrel_storage.hpp/.cpp` (save, load and validation).
+
+**API:**
+- `saveBarrel` / `saveManifest`: write to `<path>.tmp`, then move into place, so a failed save never damages an existing file.
+- `loadBarrel(path, expected, out, error)`: validates the file and cross-checks it against its manifest entry. On failure it returns false with a message and leaves `out` untouched.
+- `loadManifest(path, out, error)`: same rules.
+
+**What load() rejects:** wrong magic or version, files that are too short or too long for what the header says (checked before allocating memory), absurd counts, a directory that does not start at 0, decreases, or does not end at the posting count, postings not sorted by docID, tf of 0, field counts above tf, position offsets that are wrong or run past the array, positions that are not ascending, manifests with gaps or overlaps in the word ranges, unsafe file names (`/`, `\`, `:`, `..`), and any disagreement between a barrel and its manifest entry (word range, counts, file size).
+
+**Tests** (from the repo root; no dataset needed):
+
+```bash
+g++ -std=c++11 -O2 -Iengine tests/test_barrel_storage.cpp engine/barrel_storage.cpp -o engine/test_barrel_storage.exe
+./engine/test_barrel_storage.exe
+
+g++ -std=c++11 -O2 -Iengine tests/test_barrel_load.cpp engine/barrel_storage.cpp -o engine/test_barrel_load.exe
+./engine/test_barrel_load.exe
+
+g++ -std=c++11 -O2 -Iengine tests/test_barrel_corruption.cpp engine/barrel_storage.cpp -o engine/test_barrel_corruption.exe
+./engine/test_barrel_corruption.exe
+```
+
+| Test | Covers | Result |
+|---|---|---|
+| `test_barrel_storage` | saving, atomic replace, refusing inconsistent data | 28 checks, 0 failed |
+| `test_barrel_load` | save/load round trip, missing files, manifest mismatch | 18 checks, 0 failed |
+| `test_barrel_corruption` | wrong magic and version, truncated and extended files, bad offsets, bad manifests | 57 checks, 0 failed |
+
+**Sample barrels:** `sample/sample_barrels/` holds a tiny synthetic index (3 barrels, 8 words, 5 documents, one empty word) for testing the barrel manager. Regenerate it with:
+
+```bash
+g++ -std=c++11 -O2 -Iengine tests/make_sample_barrels.cpp engine/barrel_storage.cpp -o engine/make_sample_barrels.exe
+./engine/make_sample_barrels.exe sample/sample_barrels
+```
+
+**Limitations:**
+- `loadBarrel` reads the whole file into memory before decoding, so peak memory is about twice the barrel size. This is fine for barrels of tens of MB.
+- The format has no checksum. The loader guarantees that counts and offsets are in range and that postings are consistent, but it cannot detect a changed value that is still valid.
+- Not yet tested with barrels built from the full dataset.
+
 ## Data
 
 Source: [FederalRegister.gov API](https://www.federalregister.gov/developers/documentation/api/v1) (Office of the Federal Register, NARA), public domain.

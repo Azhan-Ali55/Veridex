@@ -289,12 +289,6 @@ Positions verified: 1529717
 **Limitations:**
 - The builder loads the whole inverted index before splitting it, so peak memory is roughly the full index plus one barrel. It runs offline, and queries never load the full index.
 - Multi-barrel partitioning was successfully verified on the 500-document dataset using a 0.5 MiB barrel target, producing 22 barrels. All 2,082,789 Barrel Manager equivalence checks passed. Full-dataset benchmarking remains pending.
-- 
-## Data
-
-Source: [FederalRegister.gov API](https://www.federalregister.gov/developers/documentation/api/v1) (Office of the Federal Register, NARA), public domain.
-
-Downloader: `scripts/download_fr.py`
 
 ## Barrel Manager
 
@@ -668,3 +662,8 @@ The implementation has been compiled and tested using GCC and Microsoft Visual C
 - Temporary storage-layer allocations may increase peak process memory.
 - Semantic search, autocomplete and dynamic document indexing are separate project components.
 
+## Data
+
+Source: [FederalRegister.gov API](https://www.federalregister.gov/developers/documentation/api/v1) (Office of the Federal Register, NARA), public domain.
+
+Downloader: `scripts/download_fr.py`

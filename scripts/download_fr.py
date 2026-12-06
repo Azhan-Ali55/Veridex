@@ -15,12 +15,14 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 
 import requests
+import threading
 
 API = "https://www.federalregister.gov/api/v1/documents.json"
 FIELDS = ["document_number", "title", "abstract", "type", "publication_date",
           "agency_names", "page_length", "raw_text_url", "html_url"]
 HEADERS = {"User-Agent": "NUST-DSA-project (contact: anoor.bese25seecs@seecs.edu.pk)"}  # <-- put your email
 DATA = "data"
+BLOCKED = threading.Event()
 TEXTS = os.path.join(DATA, "texts")
 
 
@@ -88,9 +90,10 @@ def clean(txt):
     txt = txt.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", '"')
     return re.sub(r"\s+", " ", txt).strip()
 
-
 def fetch_text(d):
     """Download one document's full text unless we already have it (resume support)."""
+    if BLOCKED.is_set():
+        return
     path = os.path.join(TEXTS, d["document_number"] + ".txt")
     if os.path.exists(path):
         return
@@ -99,10 +102,15 @@ def fetch_text(d):
     r = get(d["raw_text_url"])
     if r is None:
         return  # will be picked up on the next run
+    if "unblock" in r.url or "Request Access" in r.text[:3000]:
+        BLOCKED.set()  # CAPTCHA page: stop instead of saving it
+        return
+    text = clean(r.text)
+    if len(text) < 200:  # not a real document; do not cache it, retry next run
+        return
     with open(path, "w", encoding="utf-8") as f:
-        f.write(clean(r.text))
+        f.write(text)
     time.sleep(0.1)  # be polite to the server
-
 
 def main():
     ap = argparse.ArgumentParser()
@@ -120,6 +128,10 @@ def main():
         for i, _ in enumerate(ex.map(fetch_text, docs), 1):
             if i % 500 == 0:
                 print(f"  {i}/{len(docs)}")
+    if BLOCKED.is_set():
+        raise SystemExit("Blocked by federalregister.gov (CAPTCHA page). Open "
+                         "https://www.federalregister.gov in a browser on this machine, "
+                         "complete 'Request Access', then run the script again.")
 
     # Merge metadata + text into the single file the C++ indexer will read.
     counts, kept = [], 0
@@ -129,6 +141,8 @@ def main():
             if not os.path.exists(p):
                 continue
             d["text"] = open(p, encoding="utf-8").read()
+            if "Request Access" in d["text"][:3000]:
+                continue
             n = len(d["text"].split())
             if n < 20:  # junk / empty bodies
                 continue
@@ -138,7 +152,6 @@ def main():
 
     print(f"Kept {kept} docs. Median words: {statistics.median(counts):.0f} (spec needs >= 100). "
           f"Total words: {sum(counts):,}")
-
 
 if __name__ == "__main__":
     main()

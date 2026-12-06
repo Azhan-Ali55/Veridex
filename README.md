@@ -25,7 +25,7 @@ g++ -std=c++11 -O2 engine/main_lexicon.cpp engine/lexicon.cpp -o engine/lexicon.
 
 Output: `lexicon.txt`, one `wordID<TAB>word` per line. Tokenizer rules are in [DESIGN.md](DESIGN.md).
 
-**Full dataset (48,341 documents):** 361,353 unique words, 40 s, 124 MB peak RAM.
+**Earlier full-dataset lexicon benchmark (48,341 documents):** 361,353 unique words, 40 s, 124 MB peak RAM. See the full-scale barrel verification below for the later 48,266-document corpus.
 
 ### Forward index
 
@@ -168,7 +168,7 @@ Verified postings: 230561
 Verified positions: 1529717
 ```
 
-The inverted index has been compiled and tested using GCC and Microsoft Visual C++ against the included 500-document sample. Full-dataset performance and memory usage are yet to be benchmarked.
+The inverted index has been compiled and tested using GCC and Microsoft Visual C++ against the included 500-document sample. Full-scale barrel equivalence has since been verified against the inverted index of 48,266 documents (see below). Standalone inverted-index build time and peak memory for that corpus are not reported here.
 
 ## Barrel storage
 
@@ -212,7 +212,7 @@ g++ -std=c++11 -O2 -Iengine tests/make_sample_barrels.cpp engine/barrel_storage.
 **Limitations:**
 - `loadBarrel` reads the whole file into memory before decoding, so peak memory is about twice the barrel size. This is fine for barrels of tens of MB.
 - The format has no checksum. The loader guarantees that counts and offsets are in range and that postings are consistent, but it cannot detect a changed value that is still valid.
-- Not yet tested with barrels built from the full dataset.
+- Full-scale barrel loading has since been verified through the Barrel Manager equivalence test (see below).
 
 ## Barrel builder
 
@@ -288,7 +288,7 @@ Positions verified: 1529717
 
 **Limitations:**
 - The builder loads the whole inverted index before splitting it, so peak memory is roughly the full index plus one barrel. It runs offline, and queries never load the full index.
-- Multi-barrel partitioning was successfully verified on the 500-document dataset using a 0.5 MiB barrel target, producing 22 barrels. All 2,082,789 Barrel Manager equivalence checks passed. Full-dataset benchmarking remains pending.
+- Multi-barrel partitioning was successfully verified on the 500-document dataset using a 0.5 MiB barrel target, producing 22 barrels. All 2,082,789 Barrel Manager equivalence checks passed. Full-scale partitioning and retrieval have since been verified on 48,266 documents (see below).
 
 ## Barrel Manager
 
@@ -635,7 +635,48 @@ The repeated two-word query demonstrated:
 | Multi-word AND searching | Required | Verified |
 | Posting equivalence | Required for correctness | Verified |
 
-These measurements demonstrate the functionality and efficiency of the Barrel Manager on the sample dataset. Full-dataset benchmarking is required to establish compliance at the intended dataset scale.
+These measurements demonstrate the functionality and efficiency of the Barrel Manager on the sample dataset. The following section reports full-scale verification on the later corpus.
+
+### Full-scale barrel verification (6 December 2026)
+
+The Federal Register corpus (2024–2025) was prepared using cached individual downloads and GovInfo bulk XML. The merge reported 48,266 unique valid documents, a median of 829 words and 75 missing or short records out of 48,341 metadata records. The full indexes and barrels were generated using Microsoft Visual C++ x64 on Windows.
+
+| Metric | Result |
+|---|---:|
+| Valid unique documents | 48,266 |
+| Median words per document | 829 |
+| Unique indexed words | 376,052 |
+| Postings | 22,719,435 |
+| Positions | 137,899,115 |
+| Barrels | 31 |
+| Target barrel size | 32 MiB |
+| Decoded cache budget | 256 MiB |
+| Barrels loaded at startup | 0 |
+| Equivalence checks passed | 184,466,147 |
+| Failed checks | 0 |
+
+The full-scale equivalence test passed twice. It loaded all 31 barrels and compared posting fields and resolved positions against the original inverted index.
+
+| Query | Application cache | Matches | Barrel loads | Cache hits | Time |
+|---|---|---:|---:|---:|---:|
+| `federal` | Cold | 37,639 | 1 | 0 | 61.266 ms |
+| `environmental protection agency` | Warm | 4,436 | 0 | 3 | 1.619 ms |
+| `federal government environmental protection agency` | Cold | 2,133 | 5 | 0 | 293.611 ms |
+| Same five-word query | Partially cached | 2,133 | 4 | 1 | 238.586 ms |
+| Same five-word query | Warm | 2,133 | 0 | 5 | 2.056 ms |
+
+The highest reported search-process peak memory was 246,579,200 bytes (approximately 235.16 MiB). The cold five-word query read 164,609,788 bytes from barrel files and used 164,610,068 decoded cache bytes. Repeating the five-word query required no further barrel-file loads and was approximately 142.8 times faster than the cold run.
+
+The tested single-word and five-word queries meet the 500 ms and 1,500 ms latency targets, respectively. Observed search-process memory is below the 2 GB limit. Cold here means an empty application barrel cache, not necessarily an empty operating-system file cache. These are individual C++ search measurements, not comprehensive workload or end-to-end application benchmarks.
+
+To reproduce the full-scale checks after building the indexes in `data/full_index` (using the same source and build commands above):
+
+```powershell
+.\engine\test_barrel_manager.exe data\full_index\barrels data\full_index\inverted_index.bin
+.\engine\search.exe data\full_index\lexicon.txt data\full_index\barrels 256
+```
+
+Run `federal` and the five-word query in separate fresh search processes for cold-cache measurements, and repeat the five-word query in the same process for a warm-cache measurement. Full-corpus files are local artifacts; the repository includes the smaller reproducible sample.
 
 ### Compatibility
 
@@ -655,7 +696,7 @@ The implementation has been compiled and tested using GCC and Microsoft Visual C
 
 ### Limitations and future work
 
-- Full-dataset performance and memory benchmarking are pending.
+- Full-scale C++ search benchmarks are reported above. End-to-end application benchmarking remains pending.
 - The current ranking algorithm is a basic frequency and position-based implementation. Final metadata-based ranking remains to be integrated.
 - Concurrent query processing requires further development.
 - The decoded-cache budget represents cached barrel allocations, not total application memory.

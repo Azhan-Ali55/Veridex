@@ -288,8 +288,8 @@ Positions verified: 1529717
 
 **Limitations:**
 - The builder loads the whole inverted index before splitting it, so peak memory is roughly the full index plus one barrel. It runs offline, and queries never load the full index.
-- The 500-document sample fits in a single 32 MB barrel. Multi-barrel splitting and the full dataset are yet to be benchmarked.
-
+- Multi-barrel partitioning was successfully verified on the 500-document dataset using a 0.5 MiB barrel target, producing 22 barrels. All 2,082,789 Barrel Manager equivalence checks passed. Full-dataset benchmarking remains pending.
+- 
 ## Data
 
 Source: [FederalRegister.gov API](https://www.federalregister.gov/developers/documentation/api/v1) (Office of the Federal Register, NARA), public domain.

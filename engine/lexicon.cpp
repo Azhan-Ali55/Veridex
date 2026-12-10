@@ -11,12 +11,7 @@ namespace {
 using json = nlohmann::json;
 
 // Pull a string field out of a JSON object safely.
-// Returns "" when:
-//   * the key is missing
-//   * the value is JSON null
-//   * the value is not a JSON string
-// This is exactly what we want for the Federal Register corpus, where
-// `abstract` is frequently null and any field may be absent on a bad record.
+// Returns "" when: the key is missing, the value is JSON null, the value is not a JSON string
 std::string stringField(const json& obj, const char* key) {
     auto it = obj.find(key);
     if (it == obj.end() || !it->is_string()) {
@@ -28,17 +23,6 @@ std::string stringField(const json& obj, const char* key) {
 
 // TOKENIZER -- the single source of truth for "what is a word"
 // Rules (must match DESIGN.md and the search side):
-//   1. Lowercase only ASCII A-Z. Non-ASCII bytes are left alone; they will
-//      be treated as separators below, which is what we want for an English
-//      corpus that may contain stray UTF-8.
-//   2. A word is a maximal run of [a-z0-9]. Every other byte separates words.
-//      So "co-loading" -> "co", "loading"; "$2,000,000" -> "000", "000";
-//      "NVOCCs" -> "nvocc" (the trailing 's' is a letter, so it stays: "nvoccs").
-//   3. Keep only tokens of length 2..30. This drops noise like "a", "7",
-//      and pathological single tokens, while keeping real words intact.
-//   4. No stopword removal: stopword filtering belongs at query time, not
-//      here, so the index can still answer phrase queries that include them.
-//
 // The loop runs one past the end with a sentinel space so the final token
 // is flushed without an extra branch after the loop.
 std::vector<std::string> Lexicon::tokenize(const std::string& text) {
@@ -71,20 +55,9 @@ std::vector<std::string> Lexicon::tokenize(const std::string& text) {
     return tokens;
 }
 
-// BODY CLEANUP -- strip the Federal Register wrapper
-// The downloaded body looks like:
-//   "Federal Register, Volume 89 Issue 1 (...) [Pages 43-48] ... SUMMARY: ...
-//    ... [[Page 44]] ... [[Page 45]] ... [FR Doc. ...]"
-//
-// We want to throw away the GPO header (everything up to the first "[[Page"
-// marker) and then drop every "[[...]]" marker from what remains. If the
-// input has no "[[Page" marker at all (e.g. a future corpus or a hand-written
-// test), we keep the whole string -- nothing is a wrapper, so nothing is
-// stripped.
-//
-// A malformed trailing "[[" with no closing "]]" is dropped along with the
-// rest of the input; the document is already truncated at that point and
-// keeping half a marker would just inject junk tokens.
+// Remove Federal Register headers and page markers ([[...]]) from the body.
+// If no [[Page marker exists, keep the original text.
+// Discard any incomplete trailing marker.
 std::string Lexicon::cleanBody(const std::string& text) {
     const std::size_t start = text.find("[[Page");
     const std::string source =

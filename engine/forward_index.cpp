@@ -1,9 +1,6 @@
 // See forward_index.hpp for the contract, the in-memory layout and the
 // on-disk format. This file contains no main(); engine/main_forward.cpp is the
 // command-line driver.
-//
-// Build (from the repository root), C++11:
-//   g++ -std=c++11 -O2 engine/main_forward.cpp engine/forward_index.cpp engine/lexicon.cpp -o engine/forward_index.exe
 
 #include "forward_index.hpp"
 #include "json_util.hpp"
@@ -38,13 +35,10 @@ constexpr std::size_t kBlockEntries = std::size_t(1) << 16;
 // Print a progress line every this many documents while building.
 constexpr std::size_t kProgressInterval = 5000;
 
-// ---------------------------------------------------------------------------
 // Explicit little-endian encoding
-//
 // Bytes are composed with shifts instead of memcpy'ing the native integer, so
 // the file format is identical on every platform and the code is correct on
 // big-endian machines too.
-// ---------------------------------------------------------------------------
 
 void putU32(unsigned char* p, std::uint32_t v) {
     p[0] = static_cast<unsigned char>(v & 0xFFu);
@@ -83,7 +77,6 @@ bool readBytes(std::ifstream& in, unsigned char* data, std::size_t n) {
 }
 
 // Move `tmp` over `dest`.
-//
 // POSIX rename() replaces an existing destination atomically. The Windows C
 // runtime refuses to when the destination exists, so on failure we remove the
 // destination and try once more. If that also fails the .tmp file is left in
@@ -146,7 +139,7 @@ bool ForwardIndex::build(const std::string& docsPath, const Lexicon& lexicon) {
             continue;
         }
 
-        // ---- count term frequencies for this document ----------------------
+        // Count term frequencies for this document
         termCounts.clear();
         std::uint64_t length = 0;
 
@@ -179,7 +172,7 @@ bool ForwardIndex::build(const std::string& docsPath, const Lexicon& lexicon) {
             return false;
         }
 
-        // ---- emit the document's entries sorted by wordID ------------------
+        // Emit the document's entries sorted by wordID 
         // The inverted-index builder relies on this order to merge-scan.
         docEntries.clear();
         docEntries.reserve(termCounts.size());

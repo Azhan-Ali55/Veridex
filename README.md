@@ -1,16 +1,18 @@
-
 # Veridex
 
 A search engine built with C++ and Python, indexing the U.S. Federal Register.
 
 ## Components
 
-| Component | Source | What it does | Output |
-|---|---|---|---|
-| Downloader | `scripts/download_fr.py` | Fetches Federal Register documents | `data/docs.jsonl` |
-| Lexicon builder | `engine/lexicon.cpp` | Maps each word to a wordID | `lexicon.txt` |
-| Forward index builder | `engine/forward_index.cpp` | Maps each docID to a document record | `forward_index.bin` |
-| Inverted index builder | `engine/inverted_index.cpp` | Maps each wordID to documents containing that word, with frequencies and positions | `inverted_index.bin` |
+| Component              | Source                      | What it does                                                                       | Output                                              |
+| ---------------------- | --------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------- |
+| Downloader             | `scripts/download_fr.py`    | Fetches Federal Register documents                                                 | `data/docs.jsonl`                                   |
+| Lexicon builder        | `engine/lexicon.cpp`        | Maps each word to a wordID                                                         | `lexicon.txt`                                       |
+| Forward index builder  | `engine/forward_index.cpp`  | Maps each docID to a document record                                               | `forward_index.bin`                                 |
+| Inverted index builder | `engine/inverted_index.cpp` | Maps each wordID to documents containing that word, with frequencies and positions | `inverted_index.bin`                                |
+| Barrel storage         | `engine/barrel_storage.cpp` | Saves, loads and validates barrel files and the manifest                           | Used by the barrel builder and manager              |
+| Barrel builder         | `engine/barrel_builder.cpp` | Splits the inverted index into barrels of contiguous wordIDs                       | `barrel_NNNN.bin`, `manifest.bin`                   |
+| Barrel Manager         | `engine/barrel_manager.cpp` | Loads only the barrels a query needs, with an LRU cache                            | Posting lists for search (`engine/main_search.cpp`) |
 
 ## Quick start
 
@@ -23,9 +25,9 @@ g++ -std=c++11 -O2 engine/main_lexicon.cpp engine/lexicon.cpp -o engine/lexicon.
 ./engine/lexicon.exe sample/sample_500.jsonl lexicon.txt
 ```
 
-Output: `lexicon.txt`, one `wordID<TAB>word` per line. Tokenizer rules are in [DESIGN.md](DESIGN.md).
+Output: `lexicon.txt`, one `wordID<TAB>word` per line. Tokenizer rules are in DESIGN.md.
 
-**Full dataset (48,341 documents):** 361,353 unique words, 40 s, 124 MB peak RAM.
+**Earlier lexicon benchmark (48,341 documents):** 361,353 unique words, 40 s, 124 MB peak RAM. See the full-scale barrel verification below for the later 48,266-document corpus.
 
 ### Forward index
 
@@ -54,6 +56,7 @@ Maps each document to the words it contains and how often (docID -> `(wordID, tf
 **docID rule:** docIDs are assigned to valid JSON lines in file order (0, 1, 2, ...). Blank and malformed lines are skipped and do not consume a docID. The inverted indexer and the document store must follow the same rule.
 
 **File format (`forward_index.bin`):**
+
 - Versioned, little-endian binary with magic `FWDIDX03`
 - Header, then a per-document table, then fixed-size `(wordID, tf)` entries
 - Saved via a temp file and rename
@@ -91,11 +94,13 @@ Body frequency is calculated using `bodyTF()` as `tf - titleTF - abstractTF`. Do
 **Word positions:** zero-based token positions across the title, abstract and cleaned text, processed in that order. Positions and field frequencies support frequency-based ranking, position-based ranking and future phrase searching.
 
 **Data structures:**
+
 - Vector of posting lists indexed directly by wordID
 - Vector of postings sorted by docID
 - Shared positions vector for each word to reduce memory allocation overhead
 
 **File format (`inverted_index.bin`):**
+
 - Versioned, little-endian binary with magic `INVIDX02`
 - Header containing document count and vocabulary size
 - Each posting list contains document frequency, position count, posting records and word positions
@@ -113,15 +118,15 @@ Body frequency is calculated using `bodyTF()` as `tf - titleTF - abstractTF`. Do
 
 **Sample dataset (500 documents):**
 
-| Metric | Result |
-|---|---:|
-| Documents indexed | 500 |
-| Unique words | 30,648 |
-| Posting lists | 30,648 |
-| Total postings | 230,561 |
-| Word positions | 1,529,717 |
-| Invalid JSON lines | 0 |
-| Index size | 10,053,044 bytes (9.59 MiB) |
+| Metric             |                      Result |
+| ------------------ | --------------------------: |
+| Documents indexed  |                         500 |
+| Unique words       |                      30,648 |
+| Posting lists      |                      30,648 |
+| Total postings     |                     230,561 |
+| Word positions     |                   1,529,717 |
+| Invalid JSON lines |                           0 |
+| Index size         | 10,053,044 bytes (9.59 MiB) |
 
 **Build** (from the repo root; the lexicon and forward index must be built first from the same corpus file):
 
@@ -168,20 +173,21 @@ Verified postings: 230561
 Verified positions: 1529717
 ```
 
-The inverted index has been compiled and tested using GCC and Microsoft Visual C++ against the included 500-document sample. Full-dataset performance and memory usage are yet to be benchmarked.
+The inverted index has been compiled and tested using GCC and Microsoft Visual C++ against the included 500-document sample. Full-scale barrel equivalence has also been verified against the inverted index of 48,266 documents (see below). Standalone inverted-index construction time and peak memory for that corpus are not reported here.
 
 ## Barrel storage
 
-Reads and writes barrel files and the barrel manifest. A barrel holds the posting lists for a contiguous range of wordIDs, so a query can load only the barrels it needs. The exact file layout is in [DESIGN.md](DESIGN.md).
+Reads and writes barrel files and the barrel manifest. A barrel holds the posting lists for a contiguous range of wordIDs, so a query can load only the barrels it needs. The exact file layout is in DESIGN.md.
 
 **Files:** `engine/barrel_types.hpp` (shared structures), `engine/barrel_storage.hpp/.cpp` (save, load and validation).
 
 **API:**
+
 - `saveBarrel` / `saveManifest`: write to `<path>.tmp`, then move into place, so a failed save never damages an existing file.
 - `loadBarrel(path, expected, out, error)`: validates the file and cross-checks it against its manifest entry. On failure it returns false with a message and leaves `out` untouched.
 - `loadManifest(path, out, error)`: same rules.
 
-**What load() rejects:** wrong magic or version, files that are too short or too long for what the header says (checked before allocating memory), absurd counts, a directory that does not start at 0, decreases, or does not end at the posting count, postings not sorted by docID, tf of 0, field counts above tf, position offsets that are wrong or run past the array, positions that are not ascending, manifests with gaps or overlaps in the word ranges, unsafe file names (`/`, `\`, `:`, `..`), and any disagreement between a barrel and its manifest entry (word range, counts, file size).
+**What load() rejects:** wrong magic or version, files that are too short or too long for what the header says (checked after reading the raw file and before allocating decoded barrel arrays), absurd counts, a directory that does not start at 0, decreases, or does not end at the posting count, postings not sorted by docID, tf of 0, field counts above tf, position offsets that are wrong or run past the array, positions that are not ascending, manifests with gaps or overlaps in the word ranges, unsafe file names (`/`, `\`, `:`, `..`), and any disagreement between a barrel and its manifest entry (word range, counts, file size).
 
 **Tests** (from the repo root; no dataset needed):
 
@@ -196,10 +202,10 @@ g++ -std=c++11 -O2 -Iengine tests/test_barrel_corruption.cpp engine/barrel_stora
 ./engine/test_barrel_corruption.exe
 ```
 
-| Test | Covers | Result |
-|---|---|---|
-| `test_barrel_storage` | saving, atomic replace, refusing inconsistent data | 28 checks, 0 failed |
-| `test_barrel_load` | save/load round trip, missing files, manifest mismatch | 18 checks, 0 failed |
+| Test                     | Covers                                                                            | Result              |
+| ------------------------ | --------------------------------------------------------------------------------- | ------------------- |
+| `test_barrel_storage`    | saving, atomic replace, refusing inconsistent data                                | 28 checks, 0 failed |
+| `test_barrel_load`       | save/load round trip, missing files, manifest mismatch                            | 18 checks, 0 failed |
 | `test_barrel_corruption` | wrong magic and version, truncated and extended files, bad offsets, bad manifests | 57 checks, 0 failed |
 
 **Sample barrels:** `sample/sample_barrels/` holds a tiny synthetic index (3 barrels, 8 words, 5 documents, one empty word) for testing the barrel manager. Regenerate it with:
@@ -210,9 +216,10 @@ g++ -std=c++11 -O2 -Iengine tests/make_sample_barrels.cpp engine/barrel_storage.
 ```
 
 **Limitations:**
+
 - `loadBarrel` reads the whole file into memory before decoding, so peak memory is about twice the barrel size. This is fine for barrels of tens of MB.
 - The format has no checksum. The loader guarantees that counts and offsets are in range and that postings are consistent, but it cannot detect a changed value that is still valid.
-- Not yet tested with barrels built from the full dataset.
+- Full-scale barrel loading has been verified through the Barrel Manager equivalence test (see below).
 
 ## Barrel builder
 
@@ -221,12 +228,13 @@ Splits the inverted index into barrels so a query can load only the barrels it n
 **Files:** `engine/barrel_builder.hpp/.cpp` (partitioning and build), `engine/main_barrels.cpp` (build command), `tests/test_barrel_equivalence.cpp` (end-to-end check).
 
 **Partitioning:** words are processed in wordID order, and each barrel covers a contiguous range of wordIDs. A new barrel starts when adding the next word would push the current one past the target size (default 32 MB). Partitioning is by size, not by word count, because common words get low wordIDs and have the longest posting lists, so a fixed number of words per barrel would put most of the data in barrel 0. Two rules follow:
+
 - A word's postings are never split across barrels. A single very large word gets a barrel of its own, which may exceed the target.
 - Each barrel is written as soon as it is full, so the whole index is never copied in memory.
 
 **Position rebasing:** in `inverted_index.bin` each posting's `positionOffset` points into that word's own positions list. In a barrel it must point into the barrel's positions array, so the builder adds the number of positions already in the barrel when it copies a word. Raw posting bytes therefore differ from the original index, and the equivalence test compares resolved content instead.
 
-**Output:** `barrel_NNNN.bin` files and `manifest.bin`, written to the folder given as the second argument (for example `barrels` or `barrels_sample`). The builder creates that folder if its parent folder exists (one level only), so create nested folders first. After writing each barrel it checks the file size against the expected layout and stops with an error if the builder and storage layer disagree. This check prints nothing when it passes.
+**Output:** `barrel_NNNN.bin` files and `manifest.bin`, written to the folder given as the second argument (for example `barrels` or `barrels_small`). The builder creates that folder if its parent folder exists (one level only), so create nested folders first. After writing each barrel it checks the file size against the expected layout and stops with an error if the builder and storage layer disagree. This check prints nothing when it passes.
 
 **Build** (from the repo root; `inverted_index.bin` must be built first):
 
@@ -240,7 +248,7 @@ Arguments: `<inverted_index.bin> <barrel_output_dir> [target_barrel_MB=32]`. Use
 **Build using Visual Studio (MSVC):**
 
 ```powershell
-cl /EHsc /O2 /std:c++14 /Iengine engine\main_barrels.cpp engine\barrel_builder.cpp engine\barrel_storage.cpp engine\inverted_index.cpp engine\forward_index.cpp engine\lexicon.cpp /Fe:engine\build_barrels.exe
+cl /EHsc /O2 /std:c++14 /Iengine engine\main_barrels.cpp engine\barrel_builder.cpp engine\barrel_storage.cpp engine\inverted_index.cpp engine\forward_index.cpp engine\lexicon.cpp /Fe:engine\build_barrels.exe /link Psapi.lib
 .\engine\build_barrels.exe inverted_index.bin barrels 32
 ```
 
@@ -274,21 +282,22 @@ Positions verified: 1529717
 
 **Sample dataset (500 documents, 32 MB target):**
 
-| Metric | Result |
-|---|---:|
-| Words | 30,648 |
-| Barrels | 1 |
-| Oversized barrels | 0 |
-| Total postings | 230,561 |
-| Word positions | 1,529,717 |
-| Total disk size | 10.35 MB |
-| Build time | 0.10 s |
-| Peak memory (index loaded) | 17.06 MB |
-| Peak memory (after build) | 30.57 MB |
+| Metric                     |    Result |
+| -------------------------- | --------: |
+| Words                      |    30,648 |
+| Barrels                    |         1 |
+| Oversized barrels          |         0 |
+| Total postings             |   230,561 |
+| Word positions             | 1,529,717 |
+| Total disk size            |  10.35 MB |
+| Build time                 |    0.10 s |
+| Peak memory (index loaded) |  17.06 MB |
+| Peak memory (after build)  |  30.57 MB |
 
 **Limitations:**
+
 - The builder loads the whole inverted index before splitting it, so peak memory is roughly the full index plus one barrel. It runs offline, and queries never load the full index.
-- Multi-barrel partitioning was successfully verified on the 500-document dataset using a 0.5 MiB barrel target, producing 22 barrels. All 2,082,789 Barrel Manager equivalence checks passed. Full-dataset benchmarking remains pending.
+- Multi-barrel partitioning was successfully verified on the 500-document dataset using a 0.5 MiB barrel target, producing 22 barrels. All 2,082,789 Barrel Manager equivalence checks passed. Full-scale barrel retrieval and equivalence results are reported below; standalone builder construction time and peak memory for the full corpus are not reported here.
 
 ## Barrel Manager
 
@@ -298,12 +307,12 @@ The manager works directly with the existing Barrel Builder and Barrel Storage i
 
 **Source files:**
 
-| File | Purpose |
-|---|---|
-| `engine/barrel_manager.hpp` | Barrel Manager interface, posting views and cache structures |
-| `engine/barrel_manager.cpp` | Manifest routing, selective loading, LRU caching and memory management |
-| `engine/main_search.cpp` | Interactive single-word and multi-word search |
-| `tests/test_barrel_manager.cpp` | Automated correctness, caching and equivalence tests |
+| File                            | Purpose                                                                |
+| ------------------------------- | ---------------------------------------------------------------------- |
+| `engine/barrel_manager.hpp`     | Barrel Manager interface, posting views and cache structures           |
+| `engine/barrel_manager.cpp`     | Manifest routing, selective loading, LRU caching and memory management |
+| `engine/main_search.cpp`        | Interactive single-word and multi-word search                          |
+| `tests/test_barrel_manager.cpp` | Automated correctness, caching and equivalence tests                   |
 
 **Features:**
 
@@ -362,13 +371,13 @@ Position offsets are interpreted according to the existing barrel-level position
 
 ### Data structures
 
-| Data structure | Purpose |
-|---|---|
-| Vector | Manifest entries, posting records and positions |
-| Hash map (`unordered_map`) | Efficient cached-barrel lookup |
-| Doubly linked list (`list`) | Maintaining LRU access order |
+| Data structure                | Purpose                                         |
+| ----------------------------- | ----------------------------------------------- |
+| Vector                        | Manifest entries, posting records and positions |
+| Hash map (`unordered_map`)    | Efficient cached-barrel lookup                  |
+| Doubly linked list (`list`)   | Maintaining LRU access order                    |
 | Shared pointer (`shared_ptr`) | Safe barrel ownership and posting-view lifetime |
-| Binary search | Identifying the required barrel |
+| Binary search                 | Identifying the required barrel                 |
 
 ### Complexity
 
@@ -432,21 +441,47 @@ cl /EHsc /O2 /std:c++14 /Iengine engine\main_search.cpp engine\barrel_manager.cp
 
 The lexicon, forward index and inverted index must already be generated from the same dataset.
 
-Compile the existing Barrel Builder using Visual Studio:
+Using GCC, compile the barrel builder and the equivalence test as shown in Barrel builder, then generate barrels with a target size of 0.5 MiB and check them against the original index:
+
+```bash
+./engine/build_barrels.exe inverted_index.bin barrels_small 0.5
+./engine/test_barrel_equivalence.exe inverted_index.bin barrels_small
+```
+
+Using Visual Studio, compile the existing Barrel Builder:
 
 ```powershell
 cl /EHsc /O2 /std:c++14 /Iengine engine\main_barrels.cpp engine\barrel_builder.cpp engine\barrel_storage.cpp engine\inverted_index.cpp engine\forward_index.cpp engine\lexicon.cpp /Fe:engine\build_barrels.exe /link Psapi.lib
 ```
 
-Generate barrels with a target size of 0.5 MiB:
+Then generate barrels with a target size of 0.5 MiB and check them against the original index (compile the equivalence test as shown in Barrel builder):
 
 ```powershell
 .\engine\build_barrels.exe inverted_index.bin barrels_small 0.5
+.\engine\test_barrel_equivalence.exe inverted_index.bin barrels_small
+```
+
+Equivalence test output for the 22 barrels:
+
+```
+Barrel equivalence test passed.
+Barrels: 22
+Words verified: 30648
+Postings verified: 230561
+Positions verified: 1529717
 ```
 
 A smaller barrel size is used for the 500-document sample to ensure that the inverted index is divided into multiple barrels for selective-loading tests.
 
 ### Run the search demonstration
+
+Run (bash):
+
+```bash
+./engine/search.exe lexicon.txt barrels_small 4
+```
+
+PowerShell:
 
 ```powershell
 .\engine\search.exe lexicon.txt barrels_small 4
@@ -454,10 +489,11 @@ A smaller barrel size is used for the 500-document sample to ensure that the inv
 
 The last argument specifies a decoded-cache budget of 4 MiB.
 
-Example queries:
+Example queries, typed in this order. The selective-loading results below assume this order, because earlier queries leave barrels in the cache:
 
 ```
 federal
+federal regulation
 federal regulation
 federal government environmental protection agency
 ```
@@ -468,7 +504,13 @@ Use `:quit` to exit the search program.
 
 ### Synthetic testing
 
-Run:
+Run (bash):
+
+```bash
+./engine/test_barrel_manager.exe sample/sample_barrels
+```
+
+PowerShell:
 
 ```powershell
 .\engine\test_barrel_manager.exe sample\sample_barrels
@@ -496,13 +538,21 @@ The synthetic tests verify:
 - Cache memory limits
 - Oversized barrel handling
 - Position retrieval
-- Missing and corrupted barrel handling
+- Missing barrel folder (no manifest) handling
+
+Missing and corrupted barrel files are tested separately; see Missing-barrel testing.
 
 ### Real-index equivalence testing
 
 The Barrel Manager was tested against the original inverted index generated from the included 500-document Federal Register sample.
 
-Run:
+Run (bash):
+
+```bash
+./engine/test_barrel_manager.exe barrels_small inverted_index.bin
+```
+
+PowerShell:
 
 ```powershell
 .\engine\test_barrel_manager.exe barrels_small inverted_index.bin
@@ -517,22 +567,53 @@ PASS: 2082789 checks
 
 **Test results:**
 
-| Metric | Result |
-|---|---:|
-| Documents indexed | 500 |
-| Unique words verified | 30,648 |
-| Barrels verified | 22 |
-| Postings verified | 230,561 |
-| Positions verified | 1,529,717 |
-| Synthetic checks passed | 65 |
+| Metric                               |    Result |
+| ------------------------------------ | --------: |
+| Documents indexed                    |       500 |
+| Unique words verified                |    30,648 |
+| Barrels verified                     |        22 |
+| Postings verified                    |   230,561 |
+| Positions verified                   | 1,529,717 |
+| Synthetic checks passed              |        65 |
 | Real-index equivalence checks passed | 2,082,789 |
-| Failed checks | 0 |
+| Failed checks                        |         0 |
 
 The equivalence tests confirm that the document IDs, term frequencies, field frequencies and resolved word positions retrieved through the Barrel Manager match the original inverted index.
 
+### Missing-barrel testing
+
+Delete one barrel from a copy of the synthetic barrels. The manager must report an error for that barrel and keep serving the others. Use a fresh `barrels_broken` directory (or another unused directory name); do not modify the original sample files.
+
+Run (bash):
+
+```bash
+cp -r sample/sample_barrels barrels_broken
+rm barrels_broken/barrel_0000.bin
+./engine/test_barrel_manager.exe barrels_broken --expect-load-error
+```
+
+PowerShell:
+
+```powershell
+Copy-Item -Recurse sample\sample_barrels barrels_broken
+Remove-Item barrels_broken\barrel_0000.bin
+.\engine\test_barrel_manager.exe barrels_broken --expect-load-error
+```
+
+Test output (path separators may differ):
+
+```
+Expected load error: Missing barrel or wrong file size: barrels_broken/barrel_0000.bin
+PASS: 6 failure-isolation checks
+```
+
+The test also passes if `barrel_0000.bin` is damaged in a way that the manager rejects, for example a wrong magic number; the error then identifies the detected problem. Run against the intact `sample/sample_barrels`, this mode fails, because no load error occurs.
+
 ### Selective-loading demonstration
 
-Two-word query:
+Each query prints the number of matches, the top 10 docIDs with scores, and one line of load statistics.
+
+Two-word query, run after `federal`:
 
 ```
 federal regulation
@@ -552,31 +633,16 @@ docID=70 score=77.001
 docID=396 score=76.073
 docID=4 score=75.006
 docID=229 score=64.068
-
-Barrels loaded: 1
-Hits: 1
-Misses: 1
-File bytes: 518640
-Evictions: 0
-Decoded cache bytes: 1025432
-Peak process bytes: 8695808
-Query ms: 3.470
+Barrels loaded: 1 | Hits: 1 | Misses: 1 | File bytes: 518640 | Evictions: 0 | Decoded cache bytes: 1025432 | Peak process bytes: 8695808 | Query ms: 3.470
 ```
 
-One of the required barrels was already cached, while the other barrel was loaded from disk.
+The barrel for `federal` was already cached by the previous query, so only the barrel for `regulation` was loaded from disk. Run as the first query of a session, the same query loads 2 barrels (0 hits, 2 misses).
 
-Repeating the same query:
+Repeating the same query (top results omitted here for brevity):
 
 ```
 Matches: 89
-Barrels loaded: 0
-Hits: 2
-Misses: 0
-File bytes: 0
-Evictions: 0
-Decoded cache bytes: 1025432
-Peak process bytes: 8695808
-Query ms: 0.074
+Barrels loaded: 0 | Hits: 2 | Misses: 0 | File bytes: 0 | Evictions: 0 | Decoded cache bytes: 1025432 | Peak process bytes: 8695808 | Query ms: 0.074
 ```
 
 Both required barrels were retrieved from the cache. The search results and ranking scores remained unchanged.
@@ -587,35 +653,30 @@ Five-word query:
 federal government environmental protection agency
 ```
 
-Actual output:
+Output excerpt (top results omitted for brevity):
 
 ```
 Matches: 21
-Barrels loaded: 3
-Hits: 2
-Misses: 3
-File bytes: 1549448
-Evictions: 0
-Decoded cache bytes: 2574928
-Peak process bytes: 9945088
-Query ms: 7.719
+Barrels loaded: 3 | Hits: 2 | Misses: 3 | File bytes: 1549448 | Evictions: 0 | Decoded cache bytes: 2574928 | Peak process bytes: 9945088 | Query ms: 7.719
 ```
+
+Two of the five barrels it needs were already cached by the earlier queries, so only three were loaded from disk.
 
 ### Performance benchmarks
 
-The following measurements were obtained on Windows using Microsoft Visual C++ and the included 500-document sample dataset.
+The following measurements were obtained on Windows using Microsoft Visual C++ and the included 500-document sample dataset, running the example queries in the order listed above.
 
-| Metric | Two-word query | Repeated two-word query | Five-word query |
-|---|---:|---:|---:|
-| Matching documents | 89 | 89 | 21 |
-| Query execution time | 3.470 ms | 0.074 ms | 7.719 ms |
-| Barrels loaded | 1 | 0 | 3 |
-| Cache hits | 1 | 2 | 2 |
-| Cache misses | 1 | 0 | 3 |
-| File bytes loaded | 518,640 | 0 | 1,549,448 |
-| Cache evictions | 0 | 0 | 0 |
-| Decoded cache bytes | 1,025,432 | 1,025,432 | 2,574,928 |
-| Peak process memory | 8.29 MiB | 8.29 MiB | 9.48 MiB |
+| Metric               | Two-word query (after `federal`) | Repeated two-word query | Five-word query |
+| -------------------- | -------------------------------: | ----------------------: | --------------: |
+| Matching documents   |                               89 |                      89 |              21 |
+| Query execution time |                         3.470 ms |                0.074 ms |        7.719 ms |
+| Barrels loaded       |                                1 |                       0 |               3 |
+| Cache hits           |                                1 |                       2 |               2 |
+| Cache misses         |                                1 |                       0 |               3 |
+| File bytes loaded    |                          518,640 |                       0 |       1,549,448 |
+| Cache evictions      |                                0 |                       0 |               0 |
+| Decoded cache bytes  |                        1,025,432 |               1,025,432 |       2,574,928 |
+| Peak process memory  |                         8.29 MiB |                8.29 MiB |        9.48 MiB |
 
 The repeated two-word query demonstrated:
 
@@ -627,15 +688,65 @@ The repeated two-word query demonstrated:
 
 ### Performance requirements
 
-| Requirement | Project target | Sample result |
-|---|---:|---:|
-| Five-word query | Under 1500 ms | 7.719 ms |
-| RAM usage for datasets under 100,000 documents | Maximum 2 GB | 9.48 MiB peak observed |
-| Selective barrel loading | Required | Verified |
-| Multi-word AND searching | Required | Verified |
-| Posting equivalence | Required for correctness | Verified |
+| Requirement                                    |           Project target |          Sample result |
+| ---------------------------------------------- | -----------------------: | ---------------------: |
+| Five-word query                                |            Under 1500 ms |               7.719 ms |
+| RAM usage for datasets under 100,000 documents |             Maximum 2 GB | 9.48 MiB peak observed |
+| Selective barrel loading                       |                 Required |               Verified |
+| Multi-word AND searching                       |                 Required |               Verified |
+| Posting equivalence                            | Required for correctness |               Verified |
 
-These measurements demonstrate the functionality and efficiency of the Barrel Manager on the sample dataset. Full-dataset benchmarking is required to establish compliance at the intended dataset scale.
+These measurements demonstrate the functionality and efficiency of the Barrel Manager on the sample dataset. The next section reports full-scale verification on the later corpus.
+
+### Full-scale barrel verification (6 December 2026)
+
+The Federal Register corpus (2024–2025) was prepared using cached individual downloads and GovInfo bulk XML. The merge reported 48,266 unique valid documents, a median of 829 words and 75 missing or short records out of 48,341 metadata records. The full indexes and barrels were generated using Microsoft Visual C++ x64 on Windows.
+
+| Metric | Result |
+|---|---:|
+| Valid unique documents | 48,266 |
+| Median words per document | 829 |
+| Unique indexed words | 376,052 |
+| Postings | 22,719,435 |
+| Positions | 137,899,115 |
+| Barrels | 31 |
+| Target barrel size | 32 MiB |
+| Decoded cache budget | 256 MiB |
+| Barrels loaded at startup | 0 |
+| Equivalence checks passed | 184,466,147 |
+| Failed checks | 0 |
+
+The full-scale equivalence test passed twice. It loaded all 31 barrels and compared posting fields and resolved positions against the original inverted index.
+
+| Query | Application cache | Matches | Barrel loads | Cache hits | Time |
+|---|---|---:|---:|---:|---:|
+| `federal` | Cold | 37,639 | 1 | 0 | 61.266 ms |
+| `environmental protection agency` | Warm | 4,436 | 0 | 3 | 1.619 ms |
+| `federal government environmental protection agency` | Cold | 2,133 | 5 | 0 | 293.611 ms |
+| Same five-word query | Partially cached | 2,133 | 4 | 1 | 238.586 ms |
+| Same five-word query | Warm | 2,133 | 0 | 5 | 2.056 ms |
+
+The highest reported search-process peak memory was 246,579,200 bytes (approximately 235.16 MiB). The cold five-word query read 164,609,788 bytes from barrel files and used 164,610,068 decoded cache bytes. Repeating the five-word query required no further barrel-file loads and was approximately 142.8 times faster than the cold run.
+
+The tested single-word and five-word queries meet the 500 ms and 1,500 ms latency targets, respectively. Observed search-process memory is below the 2 GB limit. Cold here means an empty application barrel cache, not necessarily an empty operating-system file cache. These are individual C++ search measurements, not comprehensive workload or end-to-end application benchmarks.
+
+To reproduce the full-scale checks after building the indexes in `data/full_index` (using the same source and build commands above):
+
+Bash:
+
+```bash
+./engine/test_barrel_manager.exe data/full_index/barrels data/full_index/inverted_index.bin
+./engine/search.exe data/full_index/lexicon.txt data/full_index/barrels 256
+```
+
+PowerShell:
+
+```powershell
+.\engine\test_barrel_manager.exe data\full_index\barrels data\full_index\inverted_index.bin
+.\engine\search.exe data\full_index\lexicon.txt data\full_index\barrels 256
+```
+
+Run `federal` and the five-word query in separate fresh search processes for cold-cache measurements, and repeat the five-word query in the same process for a warm-cache measurement. Full-corpus files are local artifacts; the repository includes the smaller reproducible sample.
 
 ### Compatibility
 
@@ -655,7 +766,7 @@ The implementation has been compiled and tested using GCC and Microsoft Visual C
 
 ### Limitations and future work
 
-- Full-dataset performance and memory benchmarking are pending.
+- Full-scale C++ search benchmarks are reported above. End-to-end application benchmarking remains pending.
 - The current ranking algorithm is a basic frequency and position-based implementation. Final metadata-based ranking remains to be integrated.
 - Concurrent query processing requires further development.
 - The decoded-cache budget represents cached barrel allocations, not total application memory.

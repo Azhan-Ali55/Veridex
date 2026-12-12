@@ -1,4 +1,3 @@
-
 import json
 import subprocess
 from pathlib import Path
@@ -11,6 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # Path to the compiled C++ search engine.
 SEARCH_EXE = ROOT / "engine" / "search_api.exe"
+AUTOCOMPLETE_EXE = ROOT / "engine" / "autocomplete_api.exe"
 
 # Create the FastAPI application.
 app = FastAPI(title="Veridex Search API")
@@ -70,4 +70,44 @@ def search(
     except json.JSONDecodeError:
         raise HTTPException(
             500, "Invalid response from C++ search engine"
+        )
+
+# Send autocomplete prefixes to the C++ Trie.
+@app.get("/autocomplete")
+def autocomplete(
+    q: str = Query(..., min_length=1)
+):
+    # Make sure the C++ autocomplete executable exists.
+    if not AUTOCOMPLETE_EXE.exists():
+        raise HTTPException(
+            500, "C++ autocomplete executable not found"
+        )
+
+    try:
+        # Send the prefix to the C++ program.
+        process = subprocess.run(
+            [str(AUTOCOMPLETE_EXE), q],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            timeout=10
+        )
+
+        # Convert the JSON response into a Python object.
+        result = json.loads(process.stdout)
+
+        # Handle errors reported by C++.
+        if process.returncode != 0:
+            raise HTTPException(
+                500, result.get("error", "Autocomplete failed")
+            )
+
+        return result
+
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "Autocomplete timed out")
+
+    except json.JSONDecodeError:
+        raise HTTPException(
+            500, "Invalid response from C++ autocomplete"
         )

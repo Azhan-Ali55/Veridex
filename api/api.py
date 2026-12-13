@@ -1,113 +1,107 @@
 import json
+import os
+import queue
 import subprocess
+import threading
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
-# Get the Veridex project directory.
 ROOT = Path(__file__).resolve().parent.parent
-
-# Path to the compiled C++ search engine.
-SEARCH_EXE = ROOT / "engine" / "search_api.exe"
-AUTOCOMPLETE_EXE = ROOT / "engine" / "autocomplete_api.exe"
-
-# Create the FastAPI application.
-app = FastAPI(title="Veridex Search API")
-
-# Allow the frontend to send requests to this API.
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+ENGINE_EXE = ROOT / "engine" / ("search_engine.exe" if os.name == "nt" else "search_engine")
+# Index folder; set VERIDEX_DATA to use the full dataset later
+DATA_DIR = os.environ.get("VERIDEX_DATA", "data/sample_index")
 
 
-# Check whether the API is running.
+class Engine:
+    """One long-running C++ process: a JSON line in, a JSON line out."""
+
+    def __init__(self):
+        self.lock = threading.Lock()  # the engine handles one request at a time
+        self.process = None
+        self.lines = None
+
+    def start(self):
+        if not ENGINE_EXE.exists():
+            raise RuntimeError(f"Engine not found: {ENGINE_EXE}")
+        self.process = subprocess.Popen(
+            [str(ENGINE_EXE), DATA_DIR], cwd=str(ROOT),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            text=True, encoding="utf-8", errors="replace")
+        # A reader thread lets us apply timeouts (also works on Windows)
+        self.lines = queue.Queue()
+        threading.Thread(target=self._read, args=(self.process.stdout, self.lines),
+                         daemon=True).start()
+        ready = self._next(600)  # first line arrives once the indexes are loaded
+        if not ready.get("ready"):
+            raise RuntimeError(ready.get("error", "Engine failed to start"))
+
+    @staticmethod
+    def _read(pipe, lines):
+        for line in pipe:
+            lines.put(line)
+        lines.put(None)  # marks that the engine has exited
+
+    def _next(self, timeout):
+        line = self.lines.get(timeout=timeout)
+        if line is None:
+            raise RuntimeError("Engine stopped unexpectedly")
+        return json.loads(line)
+
+    def ask(self, request, timeout=30):
+        with self.lock:
+            try:
+                # Restart automatically if the engine has died
+                if self.process is None or self.process.poll() is not None:
+                    self.start()
+                self.process.stdin.write(json.dumps(request) + "\n")
+                self.process.stdin.flush()
+                reply = self._next(timeout)
+            except queue.Empty:
+                self.stop()  # a late reply must not answer the next request
+                raise HTTPException(504, "Engine timed out")
+            except (OSError, RuntimeError, ValueError) as error:
+                self.stop()
+                raise HTTPException(500, f"Engine error: {error}")
+        if "error" in reply:
+            raise HTTPException(500, reply["error"])
+        return reply
+
+    def stop(self):
+        if self.process is not None:
+            self.process.kill()
+            self.process.wait()
+            self.process = None
+
+
+engine = Engine()
+
+
+@asynccontextmanager
+async def lifespan(app):
+    engine.start()  # load everything when the server starts
+    yield
+    engine.stop()   # close the engine when the server stops
+
+
+app = FastAPI(title="Veridex Search API", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=["*"],
+                   allow_methods=["*"], allow_headers=["*"])
+
+
 @app.get("/")
 def home():
     return {"message": "Veridex Search API is running"}
 
 
-# Send search queries to the C++ engine and return its results.
 @app.get("/search")
-def search(
-    q: str = Query(..., min_length=1),
-    agency: str = "",
-    limit: int = Query(20, ge=1, le=100)
-):
-    # Make sure the search executable exists.
-    if not SEARCH_EXE.exists():
-        raise HTTPException(500, "C++ search executable not found")
+def search(q: str = Query(..., min_length=1), agency: str = "",
+           limit: int = Query(20, ge=1, le=100)):
+    return engine.ask({"cmd": "search", "q": q, "agency": agency, "limit": limit})
 
-    try:
-        # Run the C++ search engine with the user's query.
-        process = subprocess.run(
-            [str(SEARCH_EXE), q, agency, str(limit)],
-            cwd=str(ROOT),
-            capture_output=True,
-            text=True,
-            timeout=30
-        )
 
-        # Convert the C++ JSON response into a Python object.
-        result = json.loads(process.stdout)
-
-        # Handle errors reported by the C++ program.
-        if process.returncode != 0:
-            raise HTTPException(
-                500, result.get("error", "Search failed")
-            )
-
-        return result
-
-    # Handle searches that take longer than 30 seconds.
-    except subprocess.TimeoutExpired:
-        raise HTTPException(504, "Search timed out")
-
-    # Handle invalid JSON returned by the C++ program.
-    except json.JSONDecodeError:
-        raise HTTPException(
-            500, "Invalid response from C++ search engine"
-        )
-
-# Send autocomplete prefixes to the C++ Trie.
 @app.get("/autocomplete")
-def autocomplete(
-    q: str = Query(..., min_length=1)
-):
-    # Make sure the C++ autocomplete executable exists.
-    if not AUTOCOMPLETE_EXE.exists():
-        raise HTTPException(
-            500, "C++ autocomplete executable not found"
-        )
-
-    try:
-        # Send the prefix to the C++ program.
-        process = subprocess.run(
-            [str(AUTOCOMPLETE_EXE), q],
-            cwd=str(ROOT),
-            capture_output=True,
-            text=True,
-            timeout=10
-        )
-
-        # Convert the JSON response into a Python object.
-        result = json.loads(process.stdout)
-
-        # Handle errors reported by C++.
-        if process.returncode != 0:
-            raise HTTPException(
-                500, result.get("error", "Autocomplete failed")
-            )
-
-        return result
-
-    except subprocess.TimeoutExpired:
-        raise HTTPException(504, "Autocomplete timed out")
-
-    except json.JSONDecodeError:
-        raise HTTPException(
-            500, "Invalid response from C++ autocomplete"
-        )
+def autocomplete(q: str = Query(..., min_length=1)):
+    return engine.ask({"cmd": "autocomplete", "q": q}, timeout=10)

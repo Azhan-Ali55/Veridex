@@ -13,6 +13,7 @@
 #include "ranker.hpp"
 #include "lexicon.hpp"
 #include "trie.hpp"
+#include "doc_meta.hpp"
 #include "json.hpp"
 
 #include <algorithm>
@@ -212,7 +213,26 @@ int main(int argc, char* argv[]) {
         }
     }
 
+        // Ranking metadata: loaded from a saved copy, or built once and saved.
+    DocMetaTable meta;
+    {
+        string metaError;
+        const string metaPath = dir + "/doc_meta.bin";
+
+        if (!meta.load(metaPath, documents.size(), metaError)) {
+            if (!meta.build(documents, metaError)) {
+                reply(errorJson("Failed to build metadata table: " + metaError));
+                return 1;
+            }
+            if (!meta.save(metaPath, metaError)) {
+                cerr << "Warning: could not save " << metaPath
+                     << ": " << metaError << '\n';
+            }
+        }
+    }
+
     Ranker ranker(forward, barrels, documents);
+    ranker.setMetadata(&meta);
 
     // First line tells the caller that startup is finished.
     json ready;

@@ -37,7 +37,8 @@ Ranker::Ranker(const ForwardIndex& forward, BarrelManager& barrels, const DocSto
     : forward_(forward),
       barrels_(barrels),
       documents_(documents),
-      averageLength_(0.0) {
+      averageLength_(0.0),
+      meta_(NULL) {
 
     // Calculate average document length.
     for (std::size_t i = 0; i < forward_.size(); ++i)
@@ -83,11 +84,18 @@ double Ranker::proximityBonus(
 // Reward document type, recent publication year and matching agency.
 double Ranker::metadataBonus(
     const DocRecord& doc, const std::string& agency) const {
+    return metadataBonusFields(doc.date, doc.type, doc.agencies, agency);
+}
+
+double Ranker::metadataBonusFields(
+    std::int32_t date, std::uint8_t type,
+    const std::vector<std::string>& agencies,
+    const std::string& agency) const {
 
     double bonus = 0.0;
 
     // Document type bonus.
-    switch (doc.type) {
+    switch (type) {
         case DocType::Rule:         bonus += 0.10; break;
         case DocType::ProposedRule: bonus += 0.08; break;
         case DocType::Notice:       bonus += 0.05; break;
@@ -96,12 +104,12 @@ double Ranker::metadataBonus(
     }
 
     // Recent publication year bonus.
-    if (doc.date > 0) {
+    if (date > 0) {
         std::time_t now = std::time(NULL);
         std::tm* current = std::localtime(&now);
 
         if (current != NULL) {
-            int age = current->tm_year + 1900 - doc.date / 10000;
+            int age = current->tm_year + 1900 - date / 10000;
 
             if (age >= 0)
                 bonus += 0.25 * std::exp(-age / 5.0);
@@ -112,8 +120,8 @@ double Ranker::metadataBonus(
     if (!agency.empty()) {
         std::string wanted = lower(agency);
 
-        for (std::size_t i = 0; i < doc.agencies.size(); ++i) {
-            if (lower(doc.agencies[i]).find(wanted) != std::string::npos) {
+        for (std::size_t i = 0; i < agencies.size(); ++i) {
+            if (lower(agencies[i]).find(wanted) != std::string::npos) {
                 bonus += 0.75;
                 break;
             }
@@ -122,7 +130,6 @@ double Ranker::metadataBonus(
 
     return bonus;
 }
-
 
 // Main ranking function.
 bool Ranker::rank(
@@ -216,15 +223,24 @@ bool Ranker::rank(
     for (std::map<std::uint32_t, Candidate>::iterator it =
              candidates.begin(); it != candidates.end(); ++it) {
 
-        DocRecord doc;
+                it->second.score += proximityBonus(it->second.positions);
 
-        if (!documents_.get(it->first, doc)) {
-            error = "Could not retrieve document.";
-            results.clear();
-            return false;
+        if (meta_ != NULL && it->first < meta_->size()) {
+            // Fast path: no disk access.
+            const DocMeta& m = meta_->get(it->first);
+            it->second.score +=
+                metadataBonusFields(m.date, m.type, m.agencies, agency);
+        } else {
+            DocRecord doc;
+
+            if (!documents_.get(it->first, doc)) {
+                error = "Could not retrieve document.";
+                results.clear();
+                return false;
+            }
+            it->second.score += metadataBonus(doc, agency);
         }
-        it->second.score += proximityBonus(it->second.positions);
-        it->second.score += metadataBonus(doc, agency);
+
         results.push_back(SearchResult(it->first, it->second.score));
     }
 

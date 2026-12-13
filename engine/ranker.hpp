@@ -2,6 +2,7 @@
 #define RANKER_HPP
 
 #include "barrel_manager.hpp"
+#include "delta_index.hpp"
 #include "doc_meta.hpp"
 #include "doc_store.hpp"
 #include "forward_index.hpp"
@@ -22,12 +23,13 @@ class Ranker {
 public:
     Ranker(const ForwardIndex& forward, BarrelManager& barrels, const DocStore& documents);
 
-    // Optional. With a table set, ranking reads metadata from memory instead
-    // of loading every candidate document from disk.
-    void setMetadata(const DocMetaTable* meta) { meta_ = meta; }
+    void setMetadata(const DocMetaTable* meta) { meta_ = meta; }  // in-memory metadata
+    void setDelta(const DeltaIndex* delta) { delta_ = delta; }    // runtime documents
 
+    // words (optional) runs parallel to queryWordIDs and is needed to search added documents.
     bool rank(const std::vector<std::uint32_t>& queryWordIDs, std::vector<SearchResult>& results,
-              std::string& error, const std::string& agency = "");
+              std::string& error, const std::string& agency = "",
+              const std::vector<std::string>* words = NULL);
 
 private:
     const ForwardIndex& forward_;
@@ -35,6 +37,7 @@ private:
     const DocStore& documents_;
     double averageLength_;
     const DocMetaTable* meta_;
+    const DeltaIndex* delta_;
     double proximityBonus(
         const std::vector<std::vector<std::uint32_t> >& positions) const;
     double metadataBonus(const DocRecord& document,

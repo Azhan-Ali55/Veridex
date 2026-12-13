@@ -105,3 +105,38 @@ def search(q: str = Query(..., min_length=1), agency: str = "",
 @app.get("/autocomplete")
 def autocomplete(q: str = Query(..., min_length=1)):
     return engine.ask({"cmd": "autocomplete", "q": q}, timeout=10)
+import datetime as dt
+from typing import List, Optional
+
+from fastapi import Request
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, Field
+
+
+class NewDocument(BaseModel):
+    title: str = Field(..., min_length=1)
+    abstract: str = ""
+    body: str = ""
+    url: str = ""
+    date: Optional[dt.date] = None  # defaults to today
+    type: str = "Other"
+    agencies: List[str] = []
+
+
+# JSON documents (also what a UI form would send)
+@app.post("/documents")
+def add_document(doc: NewDocument):
+    data = doc.model_dump()
+    data["date"] = int((doc.date or dt.date.today()).strftime("%Y%m%d"))
+    return engine.ask({"cmd": "add", "doc": data})
+
+
+# Plain text: the first line is the title, the rest is the body
+@app.post("/documents/text")
+async def add_text_document(request: Request):
+    text = (await request.body()).decode("utf-8-sig", errors="replace").strip()
+    if not text:
+        raise HTTPException(400, "The document is empty")
+    title, _, body = text.partition("\n")
+    return await run_in_threadpool(
+        add_document, NewDocument(title=title.strip(), body=body.strip()))

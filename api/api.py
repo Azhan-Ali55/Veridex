@@ -1,3 +1,5 @@
+import re
+import numpy as np
 import json
 import os
 import queue
@@ -140,3 +142,53 @@ async def add_text_document(request: Request):
     title, _, body = text.partition("\n")
     return await run_in_threadpool(
         add_document, NewDocument(title=title.strip(), body=body.strip()))
+    
+import numpy as np
+
+# Word vectors for semantic search (optional: the API still runs without the file)
+try:
+    _glove = np.load(ROOT / "data" / "glove_small.npz")
+    GLOVE_WORDS = [str(w) for w in _glove["words"]]
+    GLOVE_VECS = _glove["vectors"]                      # unit length: dot product = cosine similarity
+    GLOVE_INDEX = {w: i for i, w in enumerate(GLOVE_WORDS)}
+except Exception:
+    GLOVE_WORDS, GLOVE_VECS, GLOVE_INDEX = [], None, {}
+
+
+@app.get("/semantic")
+def semantic(q: str = Query(..., min_length=1), agency: str = "",
+             limit: int = Query(20, ge=1, le=100)):
+    if GLOVE_VECS is None:
+        raise HTTPException(503, "Word vectors not loaded (data/glove_small.npz)")
+
+    # 1. Find words close in meaning to each query word
+    words = re.findall(r"[a-z0-9]+", q.lower())
+    extra = []
+    for w in words:
+        i = GLOVE_INDEX.get(w)
+        if i is None:
+            continue
+        sims = GLOVE_VECS @ GLOVE_VECS[i]               # similarity to all 80,000 words
+        for j in np.argsort(-sims)[1:4]:                # top 3, skipping the word itself
+            near = GLOVE_WORDS[j]
+            if sims[j] >= 0.6 and near not in words and near not in extra:
+                extra.append(near)
+
+    # 2. Search the original query normally (up to 100 results, merged below)
+    base = engine.ask({"cmd": "search", "q": q, "agency": agency, "limit": 100})
+    merged = {r["docID"]: r for r in base["results"]}
+
+    # 3. Search the related words; their scores count 40% as much as the original query's
+    if extra:
+        more = engine.ask({"cmd": "search", "q": " ".join(extra),
+                           "agency": agency, "limit": 100})
+        for r in more["results"]:
+            if r["docID"] in merged:
+                merged[r["docID"]]["score"] += 0.4 * r["score"]
+            else:
+                r["score"] *= 0.4
+                merged[r["docID"]] = r
+
+    ranked = sorted(merged.values(), key=lambda r: -r["score"])
+    return {"query": q, "expandedWith": extra, "total": len(ranked),
+            "results": ranked[:limit]}

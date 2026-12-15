@@ -39,7 +39,7 @@ bool replaceFile(const std::string& temp, const std::string& target) {
 }
 //  Construction and JSON parsing 
 DocStore::DocStore() {}
-bool DocStore::parseLine(const std::string& line, DocRecord& out) {
+bool DocStore::parseLine(const std::string& line, DocRecord& out, bool withBody) {
     json obj = json::parse(line, nullptr, false);
     if (obj.is_discarded() || !obj.is_object()) return false;
     DocRecord r;
@@ -47,7 +47,7 @@ bool DocStore::parseLine(const std::string& line, DocRecord& out) {
     r.title          = stringField(obj, "title");
     r.abstractText   = stringField(obj, "abstract");
     r.url            = stringField(obj, "html_url");
-    r.body           = Lexicon::cleanBody(stringField(obj, "text"));
+    if (withBody) r.body = Lexicon::cleanBody(stringField(obj, "text"));
     r.type           = documentType(stringField(obj, "type"));
     r.date           = documentDate(stringField(obj, "publication_date"));
     json::const_iterator page = obj.find("page_length");
@@ -173,14 +173,19 @@ bool DocStore::load(const std::string& dataPath,
     return true;
 }
 // Retrieve a document using its docID 
-bool DocStore::get(std::uint32_t docID, DocRecord& out) const {
-    if (docID >= size() || !dataFile_.is_open()) return false;
-    dataFile_.clear();
-    dataFile_.seekg(static_cast<std::streamoff>(offsets_[docID]));
-    if (!dataFile_) return false;
+bool DocStore::get(std::uint32_t docID, DocRecord& out, bool withBody) const {
+    if (docID >= size()) return false;
     std::string line;
-    if (!std::getline(dataFile_, line)) return false;
-    return parseLine(line, out);
+    {
+        // One shared stream: serialise the seek+read, parse outside the lock.
+        std::lock_guard<std::mutex> lock(fileMutex_);
+        if (!dataFile_.is_open()) return false;
+        dataFile_.clear();
+        dataFile_.seekg(static_cast<std::streamoff>(offsets_[docID]));
+        if (!dataFile_) return false;
+        if (!std::getline(dataFile_, line)) return false;
+    }
+    return parseLine(line, out, withBody);
 }
 std::size_t DocStore::size() const {
     return offsets_.size();

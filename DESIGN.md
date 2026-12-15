@@ -94,3 +94,22 @@
 - A failed load (missing file, corrupt file, barrel too large for the budget) is an error and is never returned as an empty posting list.
 - Statistics kept: barrels loaded, cache hits, cache misses, bytes loaded, evictions. They are used to show that a query loads only the barrels it needs.
 - Multi-word queries are AND queries: posting lists sorted by docID are intersected, and a document must contain every query word.
+
+## Search server (added)
+
+### Memory-mapped reader (`engine/mapped_index.*`)
+Barrels are `mmap`ed read-only; a thread-safe LRU, bounded by mapped bytes, keeps recently used barrels. `MappedPostings` is a view over the postings of one word (no decoding, no copy) with a galloping `lowerBound`. On open, every barrel header is cross-checked against the manifest. `BarrelManager` stays as the reference loader for the equivalence tests.
+
+### Ranker (`engine/ranker.*`)
+* Candidate set: lists are intersected shortest-first with galloping search (true AND).
+* Score: BM25 with title x3 and abstract x2 term frequencies, plus a proximity bonus from positions and a small metadata bonus (document type; recency relative to the newest document year, not the wall clock).
+* Top-K with a heap; proximity is computed only for candidates that can still enter the top K (exact branch-and-bound).
+* Filters (agency substring, type, date range) are applied before scoring.
+* Semantic: each query word becomes a group (the word plus precomputed neighbours at weight 0.6 x similarity); AND across groups, relaxed by one group when empty.
+* Documents added at run time live in a `DeltaIndex` searched together with the barrels.
+
+### Trie (`engine/trie.*`)
+Flat arrays, first-child/next-sibling. The top 8 words per prefix are precomputed up to depth 3; deeper prefixes use a bounded DFS. Ranked by document frequency.
+
+### Process protocol (`engine/main_engine.cpp`)
+One JSON object per line on stdin, one per line on stdout; requests carry an `id` that is echoed back, so replies may arrive out of order. Commands: `ping search semantic autocomplete browse facets stats add quit`. 2-4 worker threads share a `shared_timed_mutex`; `add` tokenizes outside the lock (`DeltaIndex::prepare`) and takes the exclusive lock only to `commit`. Limits: offset + limit <= 1000, at most 32 query words.

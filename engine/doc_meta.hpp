@@ -14,6 +14,7 @@ struct DocMeta {
     std::int32_t date;
     std::uint8_t type;
     std::vector<std::string> agencies;
+    std::vector<std::string> agenciesLower;  // for case-insensitive filtering
 
     DocMeta() : date(0), type(DocType::Other) {}
 };

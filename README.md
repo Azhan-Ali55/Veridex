@@ -2,6 +2,72 @@
 
 A search engine built with C++ and Python, indexing the U.S. Federal Register.
 
+## Run the application
+
+Requirements: a C++11 compiler (`g++`), Python 3.10+, Node 18+ (frontend only).
+
+```bash
+pip install -r requirements.txt
+
+# 1. Get the full corpus (>= 45,000 documents; needs access to federalregister.gov)
+python scripts/download_fr.py --start 2023-01-01 --end 2025-12-31 --limit 60000 --contact you@example.com
+#    -> data/docs.jsonl   (resumable; re-run if interrupted)
+
+# 2. Build the full index (compiles the C++ tools, validates the corpus, builds everything)
+python scripts/build_index.py            # -> data/full_index/   (refuses a corpus under 45,000 docs)
+#    If data/glove/glove-wiki-gigaword-100.gz is absent the semantic step is skipped; add it afterwards with:
+python scripts/build_semantic.py --download --index data/full_index   # GloVe 100d, enables /semantic
+
+# 3. Frontend
+cd frontend && npm install && npm run build && cd ..
+
+# 4. Serve API + UI on http://localhost:8000
+python -m uvicorn api.api:app --port 8000
+```
+
+Frontend development server: `cd frontend && npm run dev` (http://localhost:5173, talks to the API on port 8000; set `VITE_API_URL` in `frontend/.env` to change it).
+
+The API never falls back to the 500-document sample. If `data/full_index` is missing, incomplete or holds fewer than 45,000 documents, every data endpoint answers `503` with the reason, and the UI shows it. For development only, `VERIDEX_ALLOW_SMALL=1 VERIDEX_DATA=<index dir>` serves a smaller index and the UI then shows a "development index" banner.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `VERIDEX_DATA` | `data/full_index` | index directory |
+| `VERIDEX_MIN_DOCS` | `45000` | minimum documents for a "full" index |
+| `VERIDEX_ALLOW_SMALL` | unset | development only: accept fewer documents |
+| `VERIDEX_CACHE_MB` | engine default | mapped-barrel cache budget |
+| `VERIDEX_THREADS` | engine default | search worker threads |
+| `VERIDEX_CORS_ORIGINS` | Vite dev origins | comma-separated allowed origins |
+| `VERIDEX_FRONTEND` | `frontend/dist` | directory served at `/` |
+
+### API
+
+`GET /health`, `/stats`, `/facets`, `/autocomplete?q=`, `/search?q=&agency=&type=&date_from=&date_to=&offset=&limit=`, `/semantic` (same parameters), `/browse?sort=date_desc|date_asc|agency&...`, and `POST /documents` (form fields), `/documents/text` (plain text, first line = title), `/documents/upload` (JSON object, array or JSON Lines, at most 500 documents / 50 MB). Interactive docs at `/docs`.
+
+### Search behaviour
+
+* Keyword search is a true AND of all query words (not OR), ranked by BM25 (title x3, abstract x2) plus a word-proximity bonus and a small document-type / recency bonus. Agency, type and date filters are hard filters.
+* Semantic search expands each query word with its nearest GloVe neighbours (precomputed offline by `scripts/build_semantic.py` into `semantic_neighbors.tsv`; similarity >= 0.6, weight 0.6 x similarity). A document matches when every query word, or one of its neighbours, occurs; if nothing matches, one word is made optional and the response says so. No external API or LLM is used.
+* Autocomplete is a flat-array trie ranked by document frequency.
+* Added documents are tokenized outside the lock, published under a brief exclusive lock (searches are never blocked during indexing), saved to `added_docs.jsonl` in the index directory and replayed at startup.
+
+### Tests
+
+```bash
+bash tests/run_all.sh     # builds a small development index, then runs all C++ and engine-protocol tests (17 suites)
+```
+
+`tests/test_search.cpp` compares the memory-mapped reader with the reference barrel manager for every word, and the AND ranker with a brute-force scan.
+
+### Deployment
+
+Not deployed from this repository; no URL is claimed. The API serves the built frontend itself, so one process (`uvicorn`) behind any reverse proxy is enough. The server needs the compiled `engine/search_engine` (built by `scripts/build_index.py`) and the index directory.
+
+### Known limitations
+
+* `engine/mapped_index.cpp` uses `mmap` (POSIX). A plain-read fallback exists for other platforms but is untested.
+* The semantic neighbour table covers words with document frequency between 3 and 40 % of the corpus; very rare and stop-like words are not expanded.
+* Index updates from the UI are held in memory and in `added_docs.jsonl`; they are not merged into the barrels.
+
 ## Components
 
 | Component              | Source                      | What it does                                                                       | Output                                              |
@@ -13,6 +79,9 @@ A search engine built with C++ and Python, indexing the U.S. Federal Register.
 | Barrel storage         | `engine/barrel_storage.cpp` | Saves, loads and validates barrel files and the manifest                           | Used by the barrel builder and manager              |
 | Barrel builder         | `engine/barrel_builder.cpp` | Splits the inverted index into barrels of contiguous wordIDs                       | `barrel_NNNN.bin`, `manifest.bin`                   |
 | Barrel Manager         | `engine/barrel_manager.cpp` | Loads only the barrels a query needs, with an LRU cache                            | Posting lists for search (`engine/main_search.cpp`) |
+| Memory-mapped reader   | `engine/mapped_index.cpp`   | mmap barrel reader with a thread-safe LRU cache (used by the server)               | Posting views for search                            |
+| Ranker                 | `engine/ranker.cpp`         | AND / semantic search, BM25 + proximity, top-K                                     | Used by `engine/main_engine.cpp`                    |
+| Search server          | `engine/main_engine.cpp`    | Multi-threaded JSON-lines process the API talks to                                 | `engine/search_engine`                              |
 
 ## Quick start
 

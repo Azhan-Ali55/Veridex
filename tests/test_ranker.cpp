@@ -1,6 +1,8 @@
-
+// Ranker smoke test on a built index folder.
+//   test_ranker <index_dir> [query words...]
+// Checks that results are valid, sorted, finite, and that every result really
+// contains every query word (AND semantics), using the barrels directly.
 #include "ranker.hpp"
-#include "lexicon.hpp"
 
 #include <cmath>
 #include <iostream>
@@ -8,94 +10,46 @@
 #include <vector>
 
 int main(int argc, char* argv[]) {
-    // Allow a query and optional agency from the command line.
-    std::string queryText = argc > 1 ? argv[1] : "climate change";
-    std::string agency = argc > 2 ? argv[2] : "";
+    if (argc < 2) { std::cout << "Usage: test_ranker <index_dir> [query]\n"; return 2; }
+    const std::string dir = argv[1];
+    std::string text;
+    for (int i = 2; i < argc; ++i) text += std::string(i > 2 ? " " : "") + argv[i];
+    if (text.empty()) text = "federal government regulation";
 
     Lexicon lexicon;
-    if (!lexicon.load("lexicon.txt")) {
-        std::cout << "Failed to load lexicon.\n";
-        return 1;
-    }
-
-    ForwardIndex forward;
-    if (!forward.load("forward_index.bin")) {
-        std::cout << "Failed to load forward index.\n";
-        return 1;
-    }
-
+    ForwardIndex lengths;
     DocStore documents;
-    if (!documents.load("sample/doc_store_data.jsonl",
-                        "sample/doc_store_offsets.idx")) {
-        std::cout << "Failed to load document store: "
-                  << documents.error() << "\n";
-        return 1;
-    }
-
-    BarrelManager barrels;
+    MappedIndex index;
+    DocMetaTable meta;
     std::string error;
-
-    if (!barrels.open("sample/sample_barrels", 256 * 1024 * 1024, error)) {
-        std::cout << "Failed to open barrels: " << error << "\n";
+    if (!lexicon.load(dir + "/lexicon.txt") || !lengths.loadLengths(dir + "/forward_index.bin") ||
+        !documents.load(dir + "/doc_store_data.jsonl", dir + "/doc_store_offsets.idx") ||
+        !index.open(dir + "/barrels", 256u << 20, error) ||
+        !(meta.load(dir + "/doc_meta.bin", documents.size(), error) || meta.build(documents, error))) {
+        std::cout << "FAIL: could not open the index: " << error << "\n";
         return 1;
     }
 
-    // Convert query words into Lexicon word IDs.
-    std::vector<std::string> words = Lexicon::tokenize(queryText);
-    std::vector<std::uint32_t> queryIDs;
+    const std::vector<std::string> words = Lexicon::tokenize(text);
+    Ranker ranker(lengths, index, meta, lexicon);
+    SearchOutput out;
+    if (!ranker.searchAnd(words, SearchFilter(), 1000, out, error)) { std::cout << "FAIL: " << error << "\n"; return 1; }
+    std::cout << "Query: " << text << "\nMatches: " << out.total << "\n";
 
-    for (std::size_t i = 0; i < words.size(); ++i) {
-        int id = lexicon.getId(words[i]);
-
-        if (id >= 0)
-            queryIDs.push_back(static_cast<std::uint32_t>(id));
-    }
-
-    if (queryIDs.empty()) {
-        std::cout << "No query words were found in the lexicon.\n";
-        return 0;
-    }
-
-    // Run the ranker.
-    Ranker ranker(forward, barrels, documents);
-    std::vector<SearchResult> results;
-
-    if (!ranker.rank(queryIDs, results, error, agency)) {
-        std::cout << "Ranking failed: " << error << "\n";
-        return 1;
-    }
-
-    std::cout << "\nQuery: " << queryText << "\n";
-    if (!agency.empty())
-        std::cout << "Agency filter/bonus: " << agency << "\n";
-
-    std::cout << "Results found: " << results.size() << "\n\n";
-
-    bool passed = true;
-
-    for (std::size_t i = 0; i < results.size(); ++i) {
-        const SearchResult& result = results[i];
-
-        std::cout << "Rank " << i + 1
-                  << " | Doc ID: " << result.docID
-                  << " | Score: " << result.score << "\n";
-
-        if (result.docID >= documents.size() ||
-            !std::isfinite(result.score)) {
-            passed = false;
+    bool passed = out.top.size() <= out.total;
+    for (size_t i = 0; i < out.top.size(); ++i) {
+        const SearchResult& r = out.top[i];
+        if (i < 5) std::cout << "  " << i + 1 << ". doc " << r.docID << "  score " << r.score << "\n";
+        if (r.docID >= documents.size() || !std::isfinite(r.score)) passed = false;
+        if (i > 0 && out.top[i - 1].score < r.score) passed = false;
+        for (size_t w = 0; w < words.size(); ++w) {
+            const int id = lexicon.getId(words[w]);
+            MappedPostings p = index.getPostings(id, error);
+            const size_t at = p.lowerBound(r.docID, 0);
+            if (id < 0 || at >= p.size() || p[at].docID != r.docID) passed = false;   // AND violated
         }
-
-        if (i > 0 && results[i - 1].score < result.score)
-            passed = false;
     }
-
-    std::cout << "\n";
-
-    if (passed) {
-        std::cout << "PASS: Ranker returned valid, sorted results.\n";
-        return 0;
-    }
-
-    std::cout << "FAIL: Invalid document ID, score, or result ordering.\n";
-    return 1;
+    std::cout << (passed ? "PASS: valid, sorted results that contain every query word.\n"
+                         : "FAIL: invalid document, score, ordering or missing query word.\n");
+    return passed ? 0 : 1;
 }

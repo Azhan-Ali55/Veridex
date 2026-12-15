@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <fstream>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -31,7 +32,9 @@ public:
     DocStore();
 
     // Converts one JSONL line into a DocRecord.
-    static bool parseLine(const std::string& line, DocRecord& out);
+    // withBody = false skips the (expensive) body cleaning; use it when only
+    // metadata is needed (ranking tables, result lists).
+    static bool parseLine(const std::string& line, DocRecord& out, bool withBody = true);
 
     // Builds a data file and an index containing each document's byte offset.
     bool build(const std::string& docsPath,
@@ -42,7 +45,8 @@ public:
     bool load(const std::string& dataPath, const std::string& idxPath);
 
     // Reads and parses the document at the requested docID.
-    bool get(std::uint32_t docID, DocRecord& out) const;
+    // Safe to call from several threads (the file read is serialised).
+    bool get(std::uint32_t docID, DocRecord& out, bool withBody = true) const;
 
     std::size_t size() const;
     const DocStoreBuildStats& stats() const;
@@ -50,6 +54,7 @@ public:
 
 private:
     mutable std::ifstream dataFile_;
+    mutable std::mutex fileMutex_;
     std::vector<std::uint64_t> offsets_; // offsets_[docID] gives its starting byte.
     DocStoreBuildStats stats_;
     std::string error_;

@@ -297,6 +297,46 @@ bool ForwardIndex::save(const std::string& path) const {
 }
 
 // LOAD
+// Loads only the document lengths: header and doc table, never the entries.
+// The whole-file size check is kept, so a truncated file is still rejected.
+bool ForwardIndex::loadLengths(const std::string& path) {
+    std::ifstream in(path.c_str(), std::ios::binary);
+    if (!in.is_open()) return false;
+    in.seekg(0, std::ios::end);
+    const std::streamoff fileSizeSigned = in.tellg();
+    if (fileSizeSigned < 0 || static_cast<std::uint64_t>(fileSizeSigned) < kHeaderSize) return false;
+    const std::uint64_t fileSize = static_cast<std::uint64_t>(fileSizeSigned);
+    in.seekg(0, std::ios::beg);
+
+    unsigned char header[kHeaderSize];
+    if (!readBytes(in, header, kHeaderSize)) return false;
+    if (std::memcmp(header, kMagic, kMagicSize) != 0) return false;
+    const std::uint64_t docCount = getU32(header + 8);
+    const std::uint64_t entryCount = getU64(header + 12);
+    const std::uint64_t tableBytes = docCount * kDocRecordSize;
+    if (entryCount > (std::numeric_limits<std::uint64_t>::max() - kHeaderSize - tableBytes) / kEntrySize) return false;
+    if (fileSize != kHeaderSize + tableBytes + entryCount * kEntrySize) return false;
+
+    std::vector<std::uint32_t> docLengths;
+    docLengths.reserve(static_cast<std::size_t>(docCount));
+    std::vector<unsigned char> table(static_cast<std::size_t>(tableBytes));
+    if (tableBytes > 0 && !readBytes(in, &table[0], table.size())) return false;
+    std::uint64_t running = 0;
+    for (std::uint64_t d = 0; d < docCount; ++d) {
+        const unsigned char* rec = &table[static_cast<std::size_t>(d * kDocRecordSize)];
+        running += getU32(rec);
+        if (running > entryCount) return false;
+        docLengths.push_back(getU32(rec + 4));
+    }
+    if (running != entryCount) return false;
+
+    entries_.clear();
+    offsets_.assign(1, 0);
+    docLengths_.swap(docLengths);
+    stats_ = BuildStats();
+    return true;
+}
+
 bool ForwardIndex::load(const std::string& path) {
     std::ifstream in(path.c_str(), std::ios::binary);
     if (!in.is_open()) {

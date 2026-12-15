@@ -1,0 +1,4 @@
+fastapi>=0.110
+uvicorn>=0.27
+requests>=2.31   # scripts/download_fr.py
+numpy>=1.24      # scripts/build_semantic.py (offline GloVe neighbour table)

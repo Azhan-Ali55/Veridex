@@ -22,35 +22,54 @@ public:
 
     DeltaIndex() : totalLength_(0) {}
 
-    // Indexes one document and returns the words not seen in earlier additions.
-    std::vector<std::string> add(const DocRecord& doc) {
+    // A tokenised document, ready to be committed. Building it touches no shared
+    // state, so callers can do it without holding any lock.
+    struct Prepared {
         std::unordered_map<std::string, Posting> terms;
+        std::uint32_t length;
+        DocRecord doc;
+        Prepared() : length(0) {}
+    };
+
+    static Prepared prepare(const DocRecord& doc) {
+        Prepared out;
+        out.doc = doc;
         std::uint32_t position = 0;
         const std::string* fields[3] = { &doc.title, &doc.abstractText, &doc.body };
-
         for (int f = 0; f < 3; ++f) {
             const std::vector<std::string> words = Lexicon::tokenize(*fields[f]);
             for (std::size_t i = 0; i < words.size(); ++i) {
-                Posting& p = terms[words[i]];
+                Posting& p = out.terms[words[i]];
                 if (f == 0) ++p.titleTF;
                 if (f == 1) ++p.abstractTF;
                 p.positions.push_back(position++);
             }
         }
+        out.length = position;
+        return out;
+    }
 
+    // Publishes a prepared document (fast: no tokenising). Returns the words not
+    // seen in earlier additions. The caller must hold exclusive access.
+    std::vector<std::string> commit(Prepared& prepared) {
         std::vector<std::string> fresh;
-        for (std::unordered_map<std::string, Posting>::iterator it = terms.begin();
-             it != terms.end(); ++it) {
+        for (std::unordered_map<std::string, Posting>::iterator it = prepared.terms.begin();
+             it != prepared.terms.end(); ++it) {
             it->second.local = static_cast<std::uint32_t>(docs_.size());
             Postings& list = postings_[it->first];
             if (list.empty()) fresh.push_back(it->first);
             list.push_back(it->second);
         }
-
-        docs_.push_back(doc);
-        lengths_.push_back(position);
-        totalLength_ += position;
+        docs_.push_back(prepared.doc);
+        lengths_.push_back(prepared.length);
+        totalLength_ += prepared.length;
         return fresh;
+    }
+
+    // Indexes one document and returns the words not seen in earlier additions.
+    std::vector<std::string> add(const DocRecord& doc) {
+        Prepared p = prepare(doc);
+        return commit(p);
     }
 
     // NULL if no added document contains the word.

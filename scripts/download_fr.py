@@ -2,8 +2,8 @@
 download_fr.py -- Federal Register downloader for the DSA search-engine project.
 
 Run:   pip install requests
-       python download_fr.py --start 2024-01-01 --end 2025-12-31 --limit 3000     (small test first!)
-       python download_fr.py --start 2024-01-01 --end 2025-12-31 --limit 60000    (full run later)
+       python scripts/download_fr.py --start 2024-01-01 --end 2025-12-31 --limit 3000     (small test first!)
+       python scripts/download_fr.py --start 2023-01-01 --end 2025-12-31 --limit 60000 --contact you@example.com
 
 Output (all in ./data):
     metadata.jsonl   one JSON line per document (title, abstract, type, date, agencies, ...)
@@ -20,7 +20,7 @@ import threading
 API = "https://www.federalregister.gov/api/v1/documents.json"
 FIELDS = ["document_number", "title", "abstract", "type", "publication_date",
           "agency_names", "page_length", "raw_text_url", "html_url"]
-HEADERS = {"User-Agent": "NUST-DSA-project (contact: anoor.bese25seecs@seecs.edu.pk)"}  # <-- put your email
+HEADERS = {"User-Agent": "Veridex-DSA-project (course project; set --contact to your email)"}
 DATA = "data"
 BLOCKED = threading.Event()
 TEXTS = os.path.join(DATA, "texts")
@@ -77,7 +77,15 @@ def fetch_metadata(start, end, limit):
             print("WARNING: slice hit the 10,000 cap -> split it into smaller date ranges!")
         if len(docs) >= limit:
             break
-    docs = docs[:limit]
+    # The same document can be returned by overlapping slices: keep the first copy of each document_number.
+    seen, unique = set(), []
+    for d in docs:
+        if d.get("document_number") and d["document_number"] not in seen:
+            seen.add(d["document_number"])
+            unique.append(d)
+    if len(unique) != len(docs):
+        print(f"Dropped {len(docs) - len(unique)} duplicate document numbers")
+    docs = unique[:limit]
     with open(os.path.join(DATA, "metadata.jsonl"), "w", encoding="utf-8") as f:
         for d in docs:
             f.write(json.dumps(d, ensure_ascii=False) + "\n")
@@ -118,7 +126,10 @@ def main():
     ap.add_argument("--end", default="2025-12-31")
     ap.add_argument("--limit", type=int, default=3000)
     ap.add_argument("--threads", type=int, default=6)  # keep this modest
+    ap.add_argument("--contact", default="", help="your email, sent in the User-Agent (polite to the API)")
     a = ap.parse_args()
+    if a.contact:
+        HEADERS["User-Agent"] = f"Veridex-DSA-project (contact: {a.contact})"
 
     os.makedirs(TEXTS, exist_ok=True)
     docs = fetch_metadata(date.fromisoformat(a.start), date.fromisoformat(a.end), a.limit)
@@ -150,8 +161,14 @@ def main():
             kept += 1
             out.write(json.dumps(d, ensure_ascii=False) + "\n")
 
-    print(f"Kept {kept} docs. Median words: {statistics.median(counts):.0f} (spec needs >= 100). "
-          f"Total words: {sum(counts):,}")
+    if not counts:
+        raise SystemExit("No documents were kept; check the network and run again (the script resumes).")
+    med = statistics.median(counts)
+    print(f"Kept {kept} docs. Median words: {med:.0f} (spec needs >= 100). Total words: {sum(counts):,}")
+    if kept < 45000:
+        print(f"NOTE: {kept} < 45,000 documents required by the project. Widen --start/--end and raise --limit "
+              "(the script resumes from data/texts), e.g. --start 2023-01-01 --end 2025-12-31 --limit 60000.")
+    print("Next: python scripts/build_index.py")
 
 if __name__ == "__main__":
     main()

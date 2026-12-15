@@ -77,6 +77,11 @@ public:
     // Load and validate an existing binary index.
     bool load(const std::string& path);
 
+    // Reads only the header and the per-document table (a few hundred KB),
+    // which is all the ranker needs (document lengths). The result answers
+    // size() and docLength() but not get()/termFrequency().
+    bool loadLengths(const std::string& path);
+
 private:
     std::vector<Entry>         entries_;     // All entries grouped by document.
     std::vector<std::uint64_t> offsets_;     // Document boundaries in entries_.

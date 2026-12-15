@@ -1,13 +1,22 @@
+# data and indexes (generated; see README "Build the full index")
 data/
-__pycache__/
-*.exe
+build/
+engine/search_engine
 *.bin
-lexicon.txt
-.vs/
-*.obj
-test_lexicon.txt
-*.tmp
-*.test-bad
 barrels/
+barrels.building/
+lexicon.txt
+test_lexicon.txt
 t_*.jsonl
 !sample/sample_barrels/*.bin
+# python / editor / os
+__pycache__/
+*.pyc
+.vs/
+*.obj
+*.exe
+*.tmp
+*.test-bad
+# frontend
+frontend/node_modules/
+frontend/dist/

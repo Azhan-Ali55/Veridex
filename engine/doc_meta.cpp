@@ -1,5 +1,7 @@
 #include "doc_meta.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -9,6 +11,15 @@
 using namespace std;
 
 namespace {
+
+    // Fills agenciesLower from agencies.
+    void lowerAgencies(DocMeta& m) {
+        m.agenciesLower = m.agencies;
+        for (size_t i = 0; i < m.agenciesLower.size(); ++i)
+            std::transform(m.agenciesLower[i].begin(), m.agenciesLower[i].end(),
+                           m.agenciesLower[i].begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    }
 
     const char kMagic[] = "DOCMET01";
 
@@ -48,7 +59,7 @@ bool DocMetaTable::build(const DocStore& documents, string& error) {
 
         DocRecord doc;
 
-        if (!documents.get(static_cast<uint32_t>(i), doc)) {
+        if (!documents.get(static_cast<uint32_t>(i), doc, false)) {
             error = "Could not read document " + num(i);
             return false;
         }
@@ -57,6 +68,7 @@ bool DocMetaTable::build(const DocStore& documents, string& error) {
         m.date = doc.date;
         m.type = doc.type;
         m.agencies = doc.agencies;
+        lowerAgencies(m);
         next.push_back(m);
     }
 
@@ -175,6 +187,7 @@ bool DocMetaTable::load(const string& path, size_t expectedDocs,
             pos += len;
         }
 
+        lowerAgencies(m);
         next.push_back(m);
     }
 

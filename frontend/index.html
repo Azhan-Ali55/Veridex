@@ -5,10 +5,25 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
   <meta name="description" content="Veridex: search the Federal Register archive by keyword or by meaning.">
   <meta name="theme-color" content="#0c111d">
-  <title>Veridex — Federal Register Archive</title>
+  <title>Veridex</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTIiIGZpbGw9IiMxMDExMTYiLz48ZyBmaWxsPSJub25lIiBzdHJva2U9IiNENkI3N0EiIHN0cm9rZS13aWR0aD0iMyIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI+PHBhdGggZD0iTTEwIDI0IDMyIDEwbDIyIDE0eiIvPjxwYXRoIGQ9Ik0xNCAyOHYyME0yNiAyOHYyME0zOCAyOHYyME01MCAyOHYyME04IDUyaDQ4Ii8+PC9nPjwvc3ZnPgo=">
+  <script>
+    // If someone submits before the module downloads, keep their query on this page.
+    document.addEventListener("submit", function earlySearch(event) {
+      if (event.defaultPrevented || !event.target.matches("#home .searchbar")) return;
+      event.preventDefault();
+      const q = event.target.elements.q.value.trim();
+      location.hash = "/search" + (q ? "?q=" + encodeURIComponent(q) : "");
+    });
+    try {
+      if (localStorage.getItem("veridex-theme") === "light") {
+        document.documentElement.dataset.theme = "light";
+      }
+    } catch { /* Private browsing can disable storage. */ }
+  </script>
+  <link rel="preload" as="font" type="font/woff2" href="./fonts/ae062b6d5ae308.woff2" crossorigin>
+  <script type="module" src="./script.js"></script>
   <link rel="stylesheet" href="./style.css">
-  <script src="./script.js"></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -38,6 +53,28 @@
     <!-- Homepage. The paper scene is separate from the building. -->
     <section class="home" id="home" aria-labelledby="hero-title">
       <div class="hero">
+        <div class="hero-inner">
+          <h1 id="hero-title">Veridex</h1>
+          <form class="searchbar large" role="search">
+            <svg class="search-leading" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"></circle><path d="m20 20-4.2-4.2"></path></svg>
+            <label for="home-query" class="sr-only">Search the archive</label>
+            <input id="home-query" type="search" name="q" maxlength="200" autocomplete="off"
+                   placeholder="Search the archive…" spellcheck="false" role="combobox"
+                   aria-expanded="false" aria-controls="home-suggestions" aria-autocomplete="list">
+            <button type="submit" class="searchbar-btn">Search</button>
+            <ul id="home-suggestions" class="suggestions" role="listbox" aria-label="Suggestions"></ul>
+            <span class="sr-only" role="status"></span>
+          </form>
+          <div class="search-options">
+            <div class="seg" role="radiogroup" aria-label="Search mode">
+              <button type="button" role="radio" aria-checked="true" data-mode="keyword" class="on">Keyword</button>
+              <button type="button" role="radio" aria-checked="false" data-mode="semantic" tabindex="-1">Semantic</button>
+            </div>
+            <button class="filter-toggle" type="button" aria-haspopup="dialog" aria-controls="home-filters">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"></path><circle cx="9" cy="7" r="2"></circle><circle cx="15" cy="17" r="2"></circle></svg> Filters <span hidden></span>
+            </button>
+          </div>
+        </div>
         <div class="hero-stage">
           <div class="architecture">
             <div class="drafting"></div>
@@ -69,33 +106,10 @@
               <path d="M20 150h520" stroke="#a79e88" stroke-opacity="0.55" stroke-width="2"/>
               <rect x="30" y="150" width="500" height="22" fill="url(#stoneTop)"/>
               <rect x="30" y="172" width="500" height="34" fill="#3b382f"/>
-              <rect x="39.75" y="178" width="9" height="22" fill="#2a2822" opacity="0.8"/>
-              <rect x="60.25" y="178" width="9" height="22" fill="#2a2822" opacity="0.8"/>
-              <rect x="80.75" y="178" width="9" height="22" fill="#2a2822" opacity="0.8"/>
-              <rect x="101.25" y="178" width="9" height="22" fill="#2a2822" opacity="0.8"/>
-              <rect x="121.75" y="178" width="9" height="22" fill="#2a2822" opacity="0.8"/>
-              <rect x="142.25" y="178" width="9" height="22" fill="#2a2822" opacity="0.8"/>
-              <rect x="162.75" y="178" width="9" height="22" fill="#2a2822" opacity="0.8"/>
-              <rect x="183.25" y="178" width="9" height="22" fill="#2a2822" opacity="0.8"/>
-              <rect x="203.75" y="178" width="9" height="22" fill="#2a2822" opacity="0.8"/>
-              <rect x="224.25" y="178" width="9" height="22" fill="#2a2822" opacity="0.8"/>
-              <rect x="244.75" y="178" width="9" height="22" fill="#2a2822" opacity="0.8"/>
-              <rect x="265.25" y="178" width="9" height="22" fill="#2a2822" opacity="0.8"/>
-              <rect x="285.75" y="178" width="9" height="22" fill="#2a2822" opacity="0.8"/>
-              <rect x="306.25" y="178" width="9" height="22" fill="#2a2822" opacity="0.8"/>
-              <rect x="326.75" y="178" width="9" height="22" fill="#2a2822" opacity="0.8"/>
-              <rect x="347.25" y="178" width="9" height="22" fill="#2a2822" opacity="0.8"/>
-              <rect x="367.75" y="178" width="9" height="22" fill="#2a2822" opacity="0.8"/>
-              <rect x="388.25" y="178" width="9" height="22" fill="#2a2822" opacity="0.8"/>
-              <rect x="408.75" y="178" width="9" height="22" fill="#2a2822" opacity="0.8"/>
-              <rect x="429.25" y="178" width="9" height="22" fill="#2a2822" opacity="0.8"/>
-              <rect x="449.75" y="178" width="9" height="22" fill="#2a2822" opacity="0.8"/>
-              <rect x="470.25" y="178" width="9" height="22" fill="#2a2822" opacity="0.8"/>
-              <rect x="490.75" y="178" width="9" height="22" fill="#2a2822" opacity="0.8"/>
-              <rect x="511.25" y="178" width="9" height="22" fill="#2a2822" opacity="0.8"/>
+              <path d="M44.25 178v22m20.5 -22v22m20.5 -22v22m20.5 -22v22m20.5 -22v22m20.5 -22v22m20.5 -22v22m20.5 -22v22m20.5 -22v22m20.5 -22v22m20.5 -22v22m20.5 -22v22m20.5 -22v22m20.5 -22v22m20.5 -22v22m20.5 -22v22m20.5 -22v22m20.5 -22v22m20.5 -22v22m20.5 -22v22m20.5 -22v22m20.5 -22v22m20.5 -22v22m20.5 -22v22" stroke="#2a2822" stroke-width="9" opacity=".8"/>
               <rect x="24" y="206" width="512" height="12" fill="url(#stoneTop)"/>
               <!-- Column centres are equally spaced about the roof axis at x=280. -->
-              <g>
+              <g id="stone-column">
                 <rect x="42" y="218" width="76" height="14" fill="url(#stoneTop)"/>
                 <path d="M48 232h64l-6 16h-52z" fill="url(#stoneTop)"/>
                 <rect x="52" y="248" width="56" height="360" fill="url(#flutes)"/>
@@ -103,68 +117,18 @@
                 <rect x="44" y="608" width="72" height="14" fill="url(#stoneTop)"/>
                 <rect x="40" y="622" width="80" height="10" fill="#3b382f"/>
               </g>
-              <g>
-                <rect x="142" y="218" width="76" height="14" fill="url(#stoneTop)"/>
-                <path d="M148 232h64l-6 16h-52z" fill="url(#stoneTop)"/>
-                <rect x="152" y="248" width="56" height="360" fill="url(#flutes)"/>
-                <rect x="152" y="248" width="56" height="360" fill="url(#fade)"/>
-                <rect x="144" y="608" width="72" height="14" fill="url(#stoneTop)"/>
-                <rect x="140" y="622" width="80" height="10" fill="#3b382f"/>
-              </g>
-              <g>
-                <rect x="242" y="218" width="76" height="14" fill="url(#stoneTop)"/>
-                <path d="M248 232h64l-6 16h-52z" fill="url(#stoneTop)"/>
-                <rect x="252" y="248" width="56" height="360" fill="url(#flutes)"/>
-                <rect x="252" y="248" width="56" height="360" fill="url(#fade)"/>
-                <rect x="244" y="608" width="72" height="14" fill="url(#stoneTop)"/>
-                <rect x="240" y="622" width="80" height="10" fill="#3b382f"/>
-              </g>
-              <g>
-                <rect x="342" y="218" width="76" height="14" fill="url(#stoneTop)"/>
-                <path d="M348 232h64l-6 16h-52z" fill="url(#stoneTop)"/>
-                <rect x="352" y="248" width="56" height="360" fill="url(#flutes)"/>
-                <rect x="352" y="248" width="56" height="360" fill="url(#fade)"/>
-                <rect x="344" y="608" width="72" height="14" fill="url(#stoneTop)"/>
-                <rect x="340" y="622" width="80" height="10" fill="#3b382f"/>
-              </g>
-              <g>
-                <rect x="442" y="218" width="76" height="14" fill="url(#stoneTop)"/>
-                <path d="M448 232h64l-6 16h-52z" fill="url(#stoneTop)"/>
-                <rect x="452" y="248" width="56" height="360" fill="url(#flutes)"/>
-                <rect x="452" y="248" width="56" height="360" fill="url(#fade)"/>
-                <rect x="444" y="608" width="72" height="14" fill="url(#stoneTop)"/>
-                <rect x="440" y="622" width="80" height="10" fill="#3b382f"/>
-              </g>
+              <use href="#stone-column" x="100"/>
+              <use href="#stone-column" x="200"/>
+              <use href="#stone-column" x="300"/>
+              <use href="#stone-column" x="400"/>
               <rect x="10" y="632" width="540" height="18" fill="url(#stoneTop)"/>
               <rect x="-10" y="650" width="580" height="22" fill="#3b382f"/>
               <rect x="-30" y="672" width="620" height="40" fill="#2d2b25"/>
             </svg>
-            <button class="motion-control" type="button" aria-label="Pause paper motion" title="Pause paper motion"></button>
+            <button class="motion-control" hidden type="button" aria-label="Pause paper motion" title="Pause paper motion"></button>
           </div>
         </div>
         <div class="paper-field" aria-hidden="true"></div>
-        <div class="hero-inner">
-          <h1 id="hero-title">Federal Register <span>Archive</span></h1>
-          <form class="searchbar large" role="search">
-            <svg class="search-leading" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"></circle><path d="m20 20-4.2-4.2"></path></svg>
-            <label for="home-query" class="sr-only">Search the archive</label>
-            <input id="home-query" type="search" name="q" maxlength="200" autocomplete="off"
-                   placeholder="Search the archive…" spellcheck="false" role="combobox"
-                   aria-expanded="false" aria-controls="home-suggestions" aria-autocomplete="list">
-            <button type="submit" class="searchbar-btn">Search</button>
-            <ul id="home-suggestions" class="suggestions" role="listbox" aria-label="Suggestions"></ul>
-            <span class="sr-only" role="status"></span>
-          </form>
-          <div class="search-options">
-            <div class="seg" role="radiogroup" aria-label="Search mode">
-              <button type="button" role="radio" aria-checked="true" data-mode="keyword" class="on">Keyword</button>
-              <button type="button" role="radio" aria-checked="false" data-mode="semantic" tabindex="-1">Semantic</button>
-            </div>
-            <button class="filter-toggle" type="button" aria-haspopup="dialog" aria-controls="home-filters">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"></path><circle cx="9" cy="7" r="2"></circle><circle cx="15" cy="17" r="2"></circle></svg> Filters <span hidden></span>
-            </button>
-          </div>
-        </div>
       </div>
 
       <dialog id="home-filters" aria-labelledby="filters-title">
